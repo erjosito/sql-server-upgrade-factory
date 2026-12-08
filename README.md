@@ -1,0 +1,334 @@
+# SQL Server Upgrade Factory
+
+An evidence-backed Flask application for Azure Arc SQL discovery, immutable
+assessment/planning assignments, operator-supplied assessment reports and
+approval-gated, narrowly bounded instance-upgrade rehearsals.
+
+**App only:** this repository does not provision SQL servers, onboard machines
+to Arc, create lab networks, change licensing or grant SQL permissions.
+Customers supply and govern their existing infrastructure. Packaging and default
+deployment do not execute SQL changes.
+
+## What is supported
+
+| Capability | Boundary |
+|---|---|
+| Discovery | Public Azure, one explicitly configured subscription or management group, optionally filtered to one resource-group name. Azure Arc machine and SQL extension inventory only. |
+| Server assignment | Select 1-400 actual Engine resource IDs into a new immutable assessment/planning record. Server, instance, full Engine/machine IDs, requested discovery scope and collection time are retained. |
+| Assessment intake | Private, append-only UTF-8 JSON originals, SHA256 and operator-declared scope. Narrow recognition of one SSMS SQL Server 2022 export format is not general compatibility certification. |
+| Planning | Read-only target references and persisted rollout waves. Assignments and waves do not execute upgrades. |
+| Expert | Optional customer-registered Foundry prompt agent with reviewed Markdown grounding and strict corpus/version/citation guards. No registration is shipped. |
+| Native executor | Existing fixed experimental path only: one explicitly configured disposable Azure VM, Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to SQL Server 2022 Developer CU28, build `16.0.4325.4`. |
+
+No production SQL edition, named-instance execution, AG/FCI, replication
+orchestration, side-by-side migration, multi-server execution or on-premises
+checkpoint/reset is certified. SSIS, SSAS, SSRS, CLR, linked providers and client
+drivers require separate compatibility and recovery assessment. Reported
+inventory and preserved metadata are not feature-support tests. The executor's
+checks do not constitute a complete topology/support assessment.
+
+This customer template has not been live-deployed or end-to-end upgrade-tested
+in a customer environment. Offline tests do not establish native Setup success,
+restore success, expert availability or operational readiness.
+
+## Local read-only setup
+
+Use Python 3.12 and a dedicated environment, never a live controller environment.
+
+```powershell
+git clone https://github.com/erjosito/sql-server-upgrade-factory.git
+Set-Location sql-server-upgrade-factory
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item customer-settings.example.json customer-settings.json
+```
+
+Replace the placeholder in `customer-settings.json` with the intended discovery
+subscription UUID. This file must contain only non-secret configuration.
+
+```powershell
+$settings = Get-Content .\customer-settings.json -Raw | ConvertFrom-Json
+$settings.PSObject.Properties | ForEach-Object {
+    [Environment]::SetEnvironmentVariable($_.Name, [string]$_.Value, "Process")
+}
+.\.venv\Scripts\python.exe app.py
+```
+
+Open `http://127.0.0.1:8088`. `DefaultAzureCredential` uses the selected local
+credential chain, including Azure CLI credentials where available. Authenticate
+separately using your organization's approved method. The app does **not** infer
+discovery scope from the CLI's active subscription. It fails startup without
+explicit valid scope. No guest or Compute permissions are required for discovery.
+Local unauthenticated access is loopback-only.
+
+For management-group discovery replace, do not supplement, the subscription key:
+
+```json
+{
+  "FACTORY_MANAGEMENT_GROUP_ID": "<management-group ID, not its ARM path>"
+}
+```
+
+Set `FACTORY_ARC_RESOURCE_GROUP` only if you deliberately want an RG-name filter.
+Without it, discovery searches the configured subscription or management group.
+In an MG, the same RG name can exist in several subscriptions; resource identity
+always uses full ARM IDs, never a hostname or RG name alone.
+
+Both resource types are paginated in 1,000-row pages, capped at 100 pages per
+type. Missing continuation, duplicate resources/tokens, inconsistent record
+counts and failed later pages block collection rather than returning a
+success-shaped partial inventory. Narrow scope if this bound is reached.
+Resource Graph is eventually consistent; SQL and machine queries are not an
+atomic snapshot. Completed pagination means only that the returned visible
+scope was enumerated. It does not prove access to every descendant subscription,
+complete Arc onboarding or current SQL engine state.
+
+See the [Resource Graph scope and pagination contract](https://learn.microsoft.com/en-us/rest/api/azureresourcegraph/resourcegraph/resources/resources?view=rest-azureresourcegraph-resourcegraph-2022-10-01).
+
+## Assign servers without enabling execution
+
+Choose **Assign servers**, select discovered Engine rows and create a record.
+The server refreshes inventory and re-resolves all full IDs before saving.
+Unresolved machines/instances, stale selections and incomplete pagination are
+rejected. Equal host/instance names in different subscriptions remain distinct.
+The recorded discovery stage is **observed**, not a passed guest assessment.
+
+These records use `assessment-planning-v1`. They have no native action path,
+even when the controller's execution switch is on. There is no target-rebinding
+endpoint. Archive records instead of replacing their scope or evidence.
+Native pilot records retain their separate, fixed executor guards.
+
+Use **Rename run** for a display name of up to 120 printable, single-line
+characters, or leave it blank to restore the automatic label. Names do not
+change identity, assignment, stage outcomes, evidence, execution eligibility or
+leases. They are preserved across older worker saves and require authenticated,
+CSRF-protected requests. Naming a record does not make it executable or
+evidence-bearing records deletable.
+
+In Assess, explicitly load report intake. For selected-resource records, select
+the bound Engine in the intake form. Its full ID, host and instance must match
+the immutable assignment. Originals and declared coverage are retained in a
+private SQLite sidecar; upload does not complete Assess, establish CU coverage
+or authorize Setup. Source builds reported by Arc are not substituted for
+independently verified guest build evidence.
+
+## Hosting and deployment
+
+Supply an existing Linux Python Web App with system-assigned managed identity,
+persistent `/home` storage and outbound connectivity. Use one App Service
+instance and one controller process, as configured by `startup.sh`. SQLite is
+the journal, not a distributed database. Do not autoscale this controller.
+
+Required customer-managed prerequisites:
+
+- Apply HTTPS-only access, approved ingress restrictions and private access or
+  an appropriate organizational access gateway. Preserve access to SCM for
+  deployment. Do not expose a bare Basic Auth application publicly.
+- Store `FACTORY_PASSWORD` and `FACTORY_SESSION_SECRET` in a customer Key Vault
+  or approved secret store. Use strong independent values, at least 32
+  characters, and persistent App Service Key Vault references where possible.
+  The identity resolving those references needs narrowly scoped secret-read
+  rights. Never put secrets in `customer-settings.json` or source control.
+- Grant the runtime identity Reader, or an equivalent reviewed custom read
+  role, on the intended discovery scope. Inherited MG access is optional and
+  must be deliberate. Resource Graph never elevates the identity's visibility.
+- Keep state storage access restricted and backed up. Retain the journal and
+  uploaded originals according to customer policy. Configure retention and
+  legal/privacy handling outside this app.
+
+Packaging alone makes no Azure calls:
+
+```powershell
+.\.venv\Scripts\python.exe deploy.py --settings-file .\customer-settings.json --package .\controller.zip
+```
+
+The package allowlists app modules/assets, fixed guest scripts, reviewed
+knowledge and the explicitly synthetic example. It does not recursively include
+the checkout, `.git`, `.env`, tests, databases, logs, backups, access files or
+arbitrary JSON. Review the ZIP before deploying.
+
+Ignore rules also exclude local database journals, backups, logs, private-key
+containers and customer-specific settings files. They are an accident-prevention
+measure, not a secret scanner: review staged files before every commit.
+
+To deploy, set the two secret environment variables securely, then explicitly:
+
+```powershell
+.\.venv\Scripts\python.exe deploy.py --settings-file .\customer-settings.json --package .\controller.zip --apply --controller-resource-group "<controller RG>" --app-name "<existing app>"
+```
+
+For MG discovery, also set `FACTORY_CONTROLLER_SUBSCRIPTION_ID` to the existing
+Web App's subscription UUID. It can also override the deployment subscription
+for subscription-scoped discovery. It does not change discovery scope.
+
+The helper verifies Linux hosting and system-assigned identity, configures the
+startup command and HTTPS, and submits a ZIP deployment. It does not create
+infrastructure, grant/revoke RBAC, remove firewall rules or relax ingress.
+It forces `FACTORY_EXECUTION_ENABLED`, `FACTORY_LAB_ENABLED` and
+`FACTORY_EXAMPLES_ENABLED` to `false` on each deployment. Inspect the existing
+controller and remote jobs before any deployment or restart. Never interrupt
+active or uncertain work for an application update.
+
+## Evidence, networking and optional executor configuration
+
+Discovery/planning requires no VM, SQL credentials or guest access. For the
+existing experimental executor only, an authorized administrator must separately
+configure and approve all of:
+
+| Setting | Meaning |
+|---|---|
+| `FACTORY_SOURCE_HOST` | Exact Windows/Arc machine name, at most 15 characters. |
+| `FACTORY_EXECUTOR_SUBSCRIPTION_ID` | Native VM/Arc subscription. Required with MG discovery; otherwise defaults to discovery subscription. |
+| `FACTORY_ARC_RESOURCE_GROUP` | Native Arc machine RG; also an explicit discovery filter when set. |
+| `FACTORY_COMPUTE_RESOURCE_GROUP` | Existing disposable Azure VM and checkpoint resource RG. |
+| `FACTORY_OWNER_ID` | New customer-controlled nonzero UUID matching ARM `factoryOwner` tags and the guest ownership marker. |
+| `FACTORY_LOCATION` | Azure region of the existing native resources. No region is assumed. |
+| `FACTORY_STORAGE_ACCOUNT` | Customer private Blob evidence/control account. |
+| `FACTORY_LAB_ENABLED` | Exact `true` explicitly opts into fixed guest/Compute operations on a disposable lab, including read-only diagnostics. Default `false`. |
+| `FACTORY_EXECUTION_ENABLED` | Exact `true` additionally enables native pipeline submission. Default `false`. |
+
+Do not tag an existing production server as disposable to bypass these guards.
+The app does not create the guest ownership marker
+`C:\ProgramData\SqlUpgradeFactory\owned-lab.json`. A customer-controlled
+disposable image would need `machine` and `factoryOwner` matching configuration,
+with ACLs preventing unprivileged replacement. Existing fixture ownership must
+match too; a database is never adopted merely because it has the expected name.
+No lab-creation or Arc-onboarding script is supplied here.
+
+The controller's native identity needs source-only Arc machine/read and
+Run Command read/write/delete permissions. Guest Run Command runs privileged
+fixed PowerShell, not a sandbox: local Windows administration, SQL `sysadmin`,
+Setup rights, permitted media downloads and Microsoft license acceptance are
+separate prerequisites. Developer media is non-production only. The app does
+not assume Software Assurance, Azure Hybrid Benefit or PAYG entitlements.
+
+The native Prepare path also needs scoped VM read/start/deallocate/restart/write,
+instanceView and Compute operation reads, plus disk/snapshot read/write within
+the dedicated disposable RG. These are powerful lab-only rights, never required
+for estate discovery. Its cold checkpoint supports OS-disk-only SQL state and
+requires SQL stop plus VM deallocation. It is not a customer backup strategy.
+
+Use a private `factory-evidence` Blob container, disable anonymous access,
+shared keys and public storage networking, and arrange private endpoint/DNS and
+App Service VNet integration separately. Both controller and guest must reach
+the private Blob endpoint; they also need required Entra, ARM/Arc and approved
+Microsoft media endpoints. The dashboard needs no inbound SQL/RDP connection.
+Native storage access needs Blob data write/read, lease operations and
+`generateUserDelegationKey` at account scope, for example a reviewed combination
+of container-scoped Blob Data Contributor and account-scoped Blob Delegator.
+Guest uploads use short-lived write/create-only user-delegation SAS protected
+parameters. SAS and raw credentials must not appear in UI/logs.
+
+Keep the existing per-controller journal, global job guards, infinite Blob
+execution lease, digest checks, no-overwrite evidence writes and explicit
+Prepare/Upgrade/signoff approvals. Uncertain remote work remains blocked.
+Never delete the journal, break a lease or replay Setup to clear a dashboard.
+Inspect exact Arc commands, guest processes and Compute operations first.
+
+Customer recovery is a separately approved DBA rebuild/restore of pre-upgrade
+backups onto an original-version-compatible instance. VERIFYONLY is not a
+restore rehearsal, source-local backups are not off-host protection, and a
+post-upgrade SQL 2022 backup cannot be restored to SQL 2019. Protect log chains,
+instance artifacts, encryption certificates/private keys and approved RPO/RTO.
+No automatic customer restore is implemented.
+
+## SQL component coverage
+
+The optional native lab Assess, Prepare and Validate stages collect bounded
+component metadata using `scripts\component-evidence.ps1`. This is not guest
+collection for planning-only assignments. Coverage includes observed SQL
+services, SSIS metadata, report/catalog indicators, SSAS and other add-ons,
+subject to 25 databases, 100 rows per other section and a cooperative 60-second
+budget. Missing permissions, partial scope and caps remain explicit blockers.
+Complete bounded SQL scope requires proven sysadmin visibility, not automatic
+permission grants.
+
+Component Plan, recovery and test references are append-only operator
+attestations, not automatic tests or AI approvals. They bind the run, target
+build and exact normalized inventories. Unsupported target rules and incomplete
+scope cannot be approved away. Upgrade rechecks readiness at submission and
+worker dispatch. Separate components are never automatically installed or
+migrated. Unchanged metadata is not workload compatibility; existing records
+are not retroactively collected or certified. See
+`knowledge\COMPONENT-UPGRADES.md` for review and recovery requirements.
+
+## Optional Foundry expert
+
+Create and govern your own Foundry project and compatible structured-output
+model deployment outside this repository. Grant narrowly scoped Foundry project
+access to the registering operator and runtime managed identity, and model
+inference access to the agent identity. Review organization-specific quotas,
+networking, model/data residency and content-handling policies. No model
+capacity, regional availability, agent identity or successful response is
+assumed.
+
+```powershell
+.\.venv\Scripts\python.exe provision_expert.py --register-only --project-endpoint "https://<account>.services.ai.azure.com/api/projects/<project>" --model-deployment "<existing deployment>"
+.\.venv\Scripts\python.exe deploy.py --settings-file .\customer-settings.json --package .\controller.zip --require-expert
+```
+
+The registration helper only registers an advisory prompt agent/version in that
+existing project. It does not create infrastructure, models or RBAC.
+`agents\deployment.json` is a generated, ignored customer deployment record,
+not a committed example. It must travel with the exact reviewed `knowledge\`
+corpus in the deployment artifact. Re-register after knowledge changes; never
+copy a new hash into an old registration. Packaging rejects stale registrations.
+Runtime also rejects changed versions and invented knowledge/evidence citations.
+
+Without registration the app remains usable for discovery/planning, and expert
+requests explicitly report a setup prerequisite. `/health` confirms process
+health only. Before claiming expert readiness, exercise authenticated general
+advice and an explanation using genuine recorded checks. A registration response
+or unit test alone does not establish inference access. Only bounded context is
+sent, not raw logs, SQL text, report originals or database rows; review those
+bounds and identifiers with the customer's data owner.
+
+## Synthetic examples and validation
+
+Default startup is empty. `FACTORY_EXAMPLES_ENABLED=true` explicitly imports the
+digest-pinned `synthetic-blocked-assessment.json` example once. It is labelled
+synthetic, never executable, and claims no guest collection times, raw-facts
+hashes, real report findings or successful upgrades. Genuine demo artifacts and
+the former lab's Foundry registration are excluded, not relabelled.
+
+```powershell
+.\.venv\Scripts\python.exe -W error run_tests.py
+node --check .\static\preview.js
+node .\static\planning-selection.test.js
+node .\static\telemetry-evidence.test.js
+.\scripts\Test-TelemetryEvidence.ps1
+.\scripts\test-component-evidence.ps1
+```
+
+`run_tests.py` uses synthetic configuration, temporary SQLite state and mocked
+Azure/SQL transport. It clears inherited factory scope/settings and rejects
+unmocked HTTP requests. It does not deploy or execute guest scripts. The unmocked
+agent release test explicitly skips when customer registration is missing; a
+skip means the expert is not configured, not ready. An existing stale
+registration still fails that test, and `--require-expert` fails packaging
+without a registration. Run the separate PowerShell collector tests only in an
+appropriate isolated test process; they use mocked SQL data.
+
+BPA remains an explicitly requested, bounded retrieval of existing assessment
+records, not an installer or licensing switch. SA/PAYG eligibility, enabled
+assessment and workspace query access must be independently established.
+Permission errors, missing completion records and empty results remain unknown,
+not passing assessments. Connection snapshots are point-in-time observations,
+not complete historical ownership. Query Store evidence depends on retained,
+representative workload and the configured capture window; it does not invent
+missing pre-upgrade measurements.
+
+For eligible native records, Validate retains a separate post-upgrade Query
+Store snapshot. Its comparison uses retained fully contained regular intervals
+after the recorded successful upgrade boundary, matching query/database
+identity and compatible capture policies. Missing windows, identity changes,
+disabled collection and insufficient workload remain unavailable, not zero
+latency. Weighted mean SQL execution duration is not p95, application
+end-to-end latency, causal attribution or performance acceptance. Read-only
+assignment records cannot fabricate these native observations.
+
+## License
+
+[MIT](LICENSE), copyright (c) 2026 erjosito. Third-party dependencies and
+Microsoft software retain their own licenses. This license does not grant
+SQL Server, Windows, Azure or assessment-feature entitlements.

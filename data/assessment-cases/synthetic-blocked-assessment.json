@@ -1,0 +1,34 @@
+{
+  "kind": "read-only-assessment-case",
+  "synthetic": true,
+  "source": "example-blocked",
+  "sourceResourceId": null,
+  "instance": "MSSQLSERVER",
+  "targetBuild": "16.0.4325.4",
+  "status": "blocked",
+  "capturedAt": null,
+  "verifiedAt": null,
+  "collector": "Synthetic example authored for offline demonstration; no guest collection occurred.",
+  "evaluation": "Illustrative missing recovery evidence. Not an assessment of any real SQL instance.",
+  "policyRevision": null,
+  "policySha256": null,
+  "rawFactsSha256": null,
+  "rawFactsBytes": null,
+  "collectorProvenance": {"synthetic": true},
+  "retrieval": {"observedAt": null, "synthetic": true},
+  "checks": [
+    {
+      "id": "tde-certificate-recoverability",
+      "status": "fail",
+      "observed": "SYNTHETIC: certificate private-key backup evidence is missing.",
+      "expected": "Recorded certificate private-key export and a separately exercised recovery plan."
+    }
+  ],
+  "details": {
+    "synthetic": true,
+    "observed": {"version": "15.0.4455.2", "major": 15, "edition": "Developer Edition (64-bit)"},
+    "assessmentScope": "SYNTHETIC example only. No native command, backup or validation was executed."
+  },
+  "counts": {"passed": 0, "blocked": 1},
+  "limitation": "SYNTHETIC EXAMPLE, not genuine evidence. No collection timestamps, registration, raw-facts digests, SQL execution or successful recovery are claimed."
+}
