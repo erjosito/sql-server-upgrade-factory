@@ -414,12 +414,15 @@ def validation_resolved(run, view):
     checks = validation.get("checks", [])
     gate = validation.get("details", {}).get("componentValidationGate", {})
     ids = gate.get("nativeCheckIds")
+    additional_ids = gate.get("additionalCheckIds", [])
     required = {"live-target-build", "database-integrity", "smoke-transaction", "instance-identity",
                 "component-post-inventory-scope"}
     if (gate.get("schemaVersion") != 1 or gate.get("nativeChecksPassed") is not True
             or not isinstance(ids, list) or not all(isinstance(item, str) for item in ids)
+            or not isinstance(additional_ids, list) or any(item != "approved-application-tests" for item in additional_ids)
+            or len(set(additional_ids)) != len(additional_ids)
             or not required.issubset(ids) or len({item.get("id") for item in checks}) != len(checks)
-            or {item.get("id") for item in checks} != {*ids, "component-test-acceptance"}):
+            or {item.get("id") for item in checks} != {*ids, *additional_ids, "component-test-acceptance"}):
         return False
     failures = [item["id"] for item in checks if item.get("status") != "pass"]
     return (validation.get("status") == "blocked" and bool(checks) and failures == ["component-test-acceptance"]

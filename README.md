@@ -373,7 +373,46 @@ Current live collection still belongs to the ownership-checked disposable
 in-place path. Follow-on work tracks separately authorized least-privilege
 customer collection (#17), independent baseline/later observations and frozen
 collection cohorts (#18), and side-by-side validation (#19). These do not grant
-upgrade authority. Query probes, replay and write tests are not implemented.
+upgrade authority. Direct Query Store query replay and write acceptance tests
+are not implemented.
+
+### Source-guided example application validation
+
+The [read-only Orders example](examples/orders/README.md) uses the existing
+`FactoryUpgradeDemo.dbo.Orders` fixture without initializing or changing it.
+Run it separately with a SELECT-only SQL identity, and configure
+`FACTORY_ORDERS_APP_URL=http://127.0.0.1:8090` in the controller. It is a local
+example, not a general customer-source ingestion or application connector.
+
+In Plan, Prepare or Validate, review the bundled source and explicitly consent
+before submitting it to the configured, registered Foundry agent. The model
+selects and explains source-cited cases from six reviewed read-only algorithms;
+it never supplies runnable SQL, Python or arbitrary assertions. Review the
+proposal, select its cases and approve them for that exact run and endpoint.
+Drafting or approval alone does not execute tests.
+
+Native Validate runs the approved cases after its existing SQL checks.
+Approved failures, blocked operations and inconclusive coverage block Validate
+and cannot be cleared with component-owner attestations. Source, catalog,
+runner, endpoint, run or approval changes invalidate the old acceptance;
+reapprove and rerun Validate before Signoff. Revocation also blocks Signoff,
+even if the previous execution passed. No enrollment means application tests
+are explicitly not assessed. Signed-off runs cannot append new proposals or
+decisions.
+
+Proposals, approvals/revocations and results are append-only SQLite sidecars
+linked to the run, not editable stage definitions. The stage references its
+exact result and approval digest. Proposal downloads retain source contents,
+line references, hashes and agent metadata; the journal download retains all
+approval decisions and execution results. Evidence-bearing drafts cannot be
+deleted. Existing authentication, CSRF, read-only and running-job guards apply.
+The journal is bounded to 50 proposals and 100 approvals/results per run.
+
+These are illustrative functional checks, not latency benchmarks or a complete
+business acceptance suite. Empty/insufficient test data and reconciliation
+above 500 records remain inconclusive. The runner checks application-reported
+source and SQL identity; that is not independent guest attestation. Live SQL
+connectivity and Foundry qualification require separate customer setup.
 
 ## License
 

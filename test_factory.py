@@ -659,6 +659,37 @@ class AgentTests(unittest.TestCase):
             self.azure.explain(self.run, "assess")
         self.azure.http.post.assert_not_called()
 
+    def test_source_test_design_requires_catalog_cases_and_real_source_citations(self):
+        from application_validation import CATALOG
+        context = {"source": "bundled-example-source", "checks": [{"id": "source-chunk", "status": "source-only"}],
+                   "testCatalog": CATALOG}
+        self.result["findings"][0]["evidenceIds"] = ["source-chunk"]
+        self.result["tests"] = [{"caseId": "list-contract", "rationale": "Check the read contract.", "evidenceIds": ["source-chunk"]}]
+        self.reply()
+        self.assertEqual(self.azure._advise(context, intent="test-design")["result"]["tests"][0]["caseId"], "list-contract")
+        request = self.azure.http.post.call_args
+        self.assertTrue(request.args[0].endswith("/openai/v1/responses"))
+        body = request.kwargs["json"]
+        self.assertEqual(body["agent_reference"], {
+            "type": "agent_reference", "name": "synthetic-test-agent", "version": "unit-test-version"})
+        self.assertEqual(body["tool_choice"], "none")
+        output_format = body["text"]["format"]
+        self.assertIs(output_format["strict"], True)
+        self.assertIn("tests", output_format["schema"]["required"])
+        self.assertEqual(output_format["schema"]["properties"]["tests"]["items"]["properties"]["evidenceIds"]["items"]["enum"],
+                         ["source-chunk"])
+        for changes in ({"caseId": "execute-python"}, {"evidenceIds": ["invented-line"]}, {"code": "arbitrary program"}):
+            with self.subTest(changes=changes):
+                self.result["tests"] = [{"caseId": "list-contract", "rationale": "Check the read contract.",
+                                         "evidenceIds": ["source-chunk"], **changes}]
+                self.reply()
+                with self.assertRaises(GateError):
+                    self.azure._advise(context, intent="test-design")
+        self.result["tests"] = [{"caseId": "list-contract", "rationale": "Check the read contract.", "evidenceIds": ["source-chunk"]}] * 2
+        self.reply()
+        with self.assertRaisesRegex(GateError, "duplicate proposed cases"):
+            self.azure._advise(context, intent="test-design")
+
     def test_observed_question_allows_cited_guidance_but_explain_requires_real_evidence(self):
         self.result["findings"][0]["evidenceIds"] = []
         self.reply()

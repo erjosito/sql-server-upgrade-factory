@@ -14,9 +14,10 @@ ROOT = Path(__file__).parent
 RUNTIME_FILES = (
     "app.py", "configuration.py", "discovery.py", "planning.py", "query_comparison.py", "factory.py", "engine_factory.py",
     "assessment_cases.py", "assessment_intake.py", "bpa.py", "connectivity.py",
-    "diagnostics.py", "component_coverage.py", "regression.py", "requirements.txt", "startup.sh", "LICENSE",
+    "diagnostics.py", "component_coverage.py", "regression.py", "application_validation.py", "requirements.txt", "startup.sh", "LICENSE",
 )
 GUEST_FILES = ("instance-stage.ps1", "postmortem.ps1", "telemetry-evidence.ps1", "component-evidence.ps1")
+EXAMPLE_FILES = tuple(Path("examples") / "orders" / name for name in ("app.py", "README.md", "requirements.txt"))
 SETTING_NAMES = {
     "AZURE_SUBSCRIPTION_ID", "FACTORY_ARC_RESOURCE_GROUP", "FACTORY_SOURCE_HOST",
     "FACTORY_COMPUTE_RESOURCE_GROUP", "FACTORY_OWNER_ID", "FACTORY_LOCATION",
@@ -47,6 +48,7 @@ def package(destination, root=ROOT, require_expert=False):
     root = root.resolve()
     files = [root / name for name in RUNTIME_FILES]
     files += [root / "scripts" / name for name in GUEST_FILES]
+    files += [root / name for name in EXAMPLE_FILES]
     for folder, suffix in (("templates", ".html"), ("static", ".js"), ("static", ".css"),
                            ("knowledge", ".md")):
         files += sorted(p for p in (root / folder).glob("*" + suffix) if not p.name.endswith(".test.js"))
