@@ -378,6 +378,7 @@ the former lab's Foundry registration are excluded, not relabelled.
 ```powershell
 .\.venv\Scripts\python.exe -W error run_tests.py
 node --check .\static\preview.js
+node .\static\assessment-evidence.test.js
 node .\static\planning-selection.test.js
 node .\static\telemetry-evidence.test.js
 .\scripts\Test-TelemetryEvidence.ps1
@@ -393,7 +394,11 @@ registration still fails that test, and `--require-expert` fails packaging
 without a registration. Run the separate PowerShell collector tests only in an
 appropriate isolated test process; they use mocked SQL data.
 
-BPA remains an explicitly requested, bounded retrieval of existing assessment
+Opening Assess automatically loads saved BPA evidence and SSMS uploads for the
+selected run; no manual load or reupload is required. This only reads stored
+evidence, not Azure. Failed reads show an error and a retry action.
+
+BPA collection from Azure remains an explicitly requested, bounded retrieval of existing assessment
 records, not an installer or licensing switch. SA/PAYG eligibility, enabled
 assessment and workspace query access must be independently established.
 Permission errors, missing completion records and empty results remain unknown,

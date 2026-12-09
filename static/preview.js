@@ -1331,13 +1331,18 @@ function appendUpgradeDiagnostics(container) {
   }
   container.append(panel);
 }
+function loadSavedAssessmentEvidence() {
+  const runId = currentRun?.id;
+  if (!runId || selectedStage !== "assess") return;
+  if (!assessmentIntake.has(runId)) void loadAssessmentIntake(runId);
+  if (!isAssessmentCase(currentRun) && !bpaEvidence.has(runId)) void loadBpaEvidence(runId);
+}
 async function loadAssessmentIntake(runId) {
   const state = assessmentIntake.get(runId) || {};
   if (state.loading) return;
   state.loading = true;
   state.error = undefined;
   assessmentIntake.set(runId, state);
-  if (currentRun?.id === runId && selectedStage === "assess") renderRun();
   try {
     state.data = await api(`/api/runs/${encodeURIComponent(runId)}/upgrade-assessment`);
     const known = state.data.knownScope;
@@ -1474,7 +1479,7 @@ function appendAssessmentIntake(container) {
   panel.open = collectedViews.get(stageViewKey() + ":intake")?.open ?? true;
   panel.append(element("summary", "SSMS Upgrade Assessment JSON intake"),
     element("p", "Version compatibility: Not assessed", "inventory-summary"),
-    element("p", "Load existing private uploads to inspect recognition and reported results; no reupload is needed. One observed SSMS SQL Server 2022 export format is recognized conservatively. Well-formed JSON alone is not a recognized SSMS report. Reported completion or zero findings cannot complete stages, approve an upgrade or establish current configuration, full scope or target CU/build compatibility.", "inventory-caption"));
+    element("p", "Saved private uploads load automatically; no reupload is needed. One observed SSMS SQL Server 2022 export format is recognized conservatively. Well-formed JSON alone is not a recognized SSMS report. Reported completion or zero findings cannot complete stages, approve an upgrade or establish current configuration, full scope or target CU/build compatibility.", "inventory-caption"));
   const runId = currentRun?.id;
   if (isAssessmentCase(currentRun)) {
     panel.append(element("p", "Appended external evidence only. The synthetic example can retain a manually supplied SSMS report without changing its original readiness policy, recorded checks or verdict. This does not enable native execution, BPA collection or live capture.", "inventory-caption"));
@@ -1485,11 +1490,13 @@ function appendAssessmentIntake(container) {
     return;
   }
   const state = assessmentIntake.get(runId);
-  const load = element("button", state?.loading ? "Processing intake..." : "Load uploads / open JSON intake", "knowledge-button");
-  load.disabled = Boolean(state?.loading);
-  load.addEventListener("click", () => loadAssessmentIntake(runId));
-  panel.append(load);
-  if (state?.error) panel.append(element("p", state.error, "inventory-error"));
+  if (state?.loading) panel.append(element("p", "Loading saved uploads / processing intake...", "inventory-caption"));
+  if (state?.error) {
+    const retry = element("button", "Retry loading saved uploads", "knowledge-button");
+    retry.disabled = Boolean(state.loading);
+    retry.addEventListener("click", () => { void loadAssessmentIntake(runId); renderRun(); });
+    panel.append(element("p", state.error, "inventory-error"), retry);
+  }
   if (state?.data?.uploadAllowed) {
     const form = element("form", "", "assessment-upload-form");
     const assigned = state.data.knownScope?.targets?.filter(target => target.resourceId) || [];
@@ -1573,7 +1580,7 @@ async function loadBpaEvidence(runId, resourceId, reportId) {
   state.loading = true;
   state.error = undefined;
   bpaEvidence.set(runId, state);
-  if (currentRun?.id === runId && selectedStage === "assess") renderRun();
+  if (resourceId && currentRun?.id === runId && selectedStage === "assess") renderRun();
   try {
     const result = await api(`/api/runs/${encodeURIComponent(runId)}/bpa`,
       resourceId ? {resourceId, ...(reportId?.trim() ? {reportId: reportId.trim()} : {})} : undefined);
@@ -1589,7 +1596,7 @@ async function loadBpaEvidence(runId, resourceId, reportId) {
 function appendBpaEvidence(container) {
   const panel = element("details", "", "bpa-evidence scope-details");
   panel.id = "bpa-evidence";
-  panel.open = collectedViews.get(stageViewKey() + ":bpa")?.open || false;
+  panel.open = collectedViews.get(stageViewKey() + ":bpa")?.open ?? true;
   panel.append(element("summary", "SQL best practices assessment / supplemental evidence"));
   panel.append(element("p", "Retrieve existing Azure Arc SQL BPA reports only. This does not start assessments, enable services or change licenses. BPA is not a full target-version upgrade assessment.", "inventory-caption"));
   const runId = currentRun?.id;
@@ -1605,13 +1612,14 @@ function appendBpaEvidence(container) {
   }
   const state = bpaEvidence.get(runId);
   const data = state?.data;
-  const load = element("button", state?.loading ? "Retrieving evidence..." : "Load saved BPA evidence", "knowledge-button");
-  load.disabled = Boolean(state?.loading);
-  load.addEventListener("click", () => loadBpaEvidence(runId));
-  panel.append(load);
-  if (state?.error) panel.append(element("p", state.error, "inventory-error"));
-  if (!data) panel.append(element("p", "Not collected in this view. Saved evidence is loaded only on request; no assessment result or health is inferred.", "inventory-caption"));
-  else {
+  if (state?.loading) panel.append(element("p", "Loading saved evidence / retrieving BPA report...", "inventory-caption"));
+  if (state?.error) {
+    const retry = element("button", "Retry loading saved BPA evidence", "knowledge-button");
+    retry.disabled = Boolean(state.loading);
+    retry.addEventListener("click", () => { void loadBpaEvidence(runId); renderRun(); });
+    panel.append(element("p", state.error, "inventory-error"), retry);
+  }
+  if (data) {
     if (data.notice) panel.append(element("p", data.notice, "inventory-caption"));
     const targets = data.targets || [];
     if (data.collectionAllowed && targets.length && !currentRun.archived && !currentRun.previewSnapshot) {
@@ -1701,6 +1709,7 @@ function appendAssessmentCase(container) {
 }
 function renderRun() {
   captureCollectedView();
+  loadSavedAssessmentEvidence();
   const stage = currentRun?.stages?.[selectedStage];
   const running = busy();
   const enabled = Boolean(controller?.executionEnabled);
