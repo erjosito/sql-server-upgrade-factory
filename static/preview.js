@@ -1398,7 +1398,10 @@ function appendAssessmentReport(container, validation) {
       ["Target build/CU coverage", "Not established; SQL Server 2022 major release only"],
       ["Compatibility issues selected", report.evaluateCompatibilityIssues],
       ["Feature recommendations selected", report.evaluateFeatureRecommendations],
-      ["Feature parity selected", report.evaluateFeatureParity], ["DMA version", "Not reported (empty object)"],
+      ["Feature parity selected", report.evaluateFeatureParity],
+      ["SSMS / assessment-engine version", report.provenance?.toolVersion ?? "Unknown; not established by this export"],
+      ["Interpreted original SHA256", report.provenance?.originalSha256],
+      ["Format recognizer (not tool version)", validation.recognizer],
       ["Reported recommendation items", report.reportedRecommendationCount],
       ["Current recognition derived (UTC)", validation.derivedAt]])
       facts.append(element("dt", label), element("dd", String(value ?? "Not reported")));
@@ -1407,6 +1410,31 @@ function appendAssessmentReport(container, validation) {
       section.append(element("p", `Reported completed with no reported compatibility findings for ${report.databases.length} captured database row(s) and the SQL Server 2022 major target. This is not a compatibility pass, full-instance coverage or CU28 certification.`, "inventory-summary"));
     else section.append(element("p", "No zero-finding compatibility conclusion is made. Inspect reported completion, selected modes, recommendation counts and recognition limits.", "inventory-caption"));
     section.append(element("p", report.currencyNotice, "inventory-caption"));
+    const coverage = report.coverage;
+    if (coverage) {
+      section.append(element("h4", "Database and workload coverage"));
+      const coverageFacts = element("dl", "", "inventory-facts");
+      for (const [label, names] of [
+        ["Operator-declared databases (not verified selection)", coverage.operatorDeclaredDatabases],
+        ["Reported completed database rows", coverage.completedDatabases],
+        ["Reported partial database rows", coverage.partialDatabases],
+        ["Reported failed database rows", coverage.failedDatabases],
+        ["Declared databases without a reported result", coverage.declaredNotReported],
+        ["Reported databases outside the declaration", coverage.reportedNotDeclared]])
+        coverageFacts.append(element("dt", label),
+          element("dd", names?.length ? names.join(", ") : "None listed"));
+      coverageFacts.append(element("dt", "Skipped databases"),
+        element("dd", "Unknown; absent rows are not verified skips"),
+        element("dt", "Schema-only versus supplied-workload coverage"),
+        element("dd", "Unknown; not established by this export"),
+        element("dt", "Recommendation details"),
+        element("dd", coverage.recommendationDetails === "not-inspected" ?
+          "Not inspected; severity, category, affected objects and remediation are unvalidated" :
+          "No items reported; this is not proof of complete assessment"));
+      section.append(coverageFacts, element("p",
+        "Database outcomes are reported claims, not independently verified coverage. Empty findings do not establish application, component or query coverage, and do not approve an upgrade.",
+        "inventory-caption"));
+    }
     const tables = [
       ["Reported database results", ["Database", "Reported server", "Source build", "Edition", "Compatibility",
         "Size (MB)", "Reported status", "Recommendation count"], (report.databases || []).map(row => [

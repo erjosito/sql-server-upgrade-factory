@@ -160,6 +160,22 @@ def report_validation(metadata, original):
         result["issues"].append("The selected assessment modes differ from the observed compatibility-only export.")
     if total:
         result["issues"].append("Recommendation items are present, but their item schema has not been inspected; only their counts are shown.")
+    declared_names = {name.casefold() for name in declared_databases}
+    reported_name_set = {name.casefold() for name in reported_names}
+    coverage = {
+        "operatorDeclaredDatabases": declared_databases,
+        "completedDatabases": [row["name"] for row in databases if row["status"] == "Completed"],
+        "partialDatabases": [row["name"] for row in databases if row["status"] == "Partial"],
+        "failedDatabases": [row["name"] for row in databases if row["status"] == "Failed"],
+        "declaredNotReported": [name for name in declared_databases if name.casefold() not in reported_name_set],
+        "reportedNotDeclared": [name for name in reported_names if name.casefold() not in declared_names],
+        "skippedDatabases": None,
+        "workloadCoverage": "unknown",
+        "recommendationDetails": "not-inspected" if total else "no-items-reported",
+    }
+    if coverage["declaredNotReported"]:
+        result["issues"].append("Some operator-declared databases have no reported result. Missing rows do not prove those databases were skipped.")
+    result["issues"].append("Skipped databases and schema-only versus supplied-workload coverage are not established by this observed export format.")
     result.update(formatRecognized=True, status="recognized-unvalidated-scope",
                   report={"name": report["Name"], "status": report["Status"], "sourcePlatform": report["SourcePlatform"],
                           "targetPlatform": report["TargetPlatform"], "targetMajor": 16,
@@ -168,6 +184,9 @@ def report_validation(metadata, original):
                           "evaluateFeatureRecommendations": report["EvaluateFeatureRecommendations"],
                           "evaluateFeatureParity": report["EvaluateFeatureParity"], "dmaVersion": {},
                           "databases": databases, "serverInstances": instances, "reportedRecommendationCount": total,
+                          "coverage": coverage,
+                          "provenance": {"originalSha256": metadata["sha256"], "toolVersion": None,
+                                         "toolVersionReason": "DmaVersion is empty; neither SSMS nor assessment-engine version is established."},
                           "reportedComplete": complete, "emptyCompatibilityResult": complete and compatible_mode and total == 0,
                           "currencyNotice": "Captured-state report only. Later feature/configuration changes, SQL Server 2025, application/performance acceptance and restore testing are not established."})
     return result

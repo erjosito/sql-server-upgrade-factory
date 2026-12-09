@@ -126,6 +126,17 @@ private SQLite sidecar; upload does not complete Assess, establish CU coverage
 or authorize Setup. Source builds reported by Arc are not substituted for
 independently verified guest build evidence.
 
+Recognized SSMS exports show reported completed, partial and failed database
+rows alongside the operator declaration, including declared databases without
+results and reported databases outside that declaration. Missing rows are not
+classified as skipped. The observed export does not establish tool version or
+schema-only versus supplied-workload coverage; these remain explicitly unknown.
+Interpretations identify the original SHA256 and recognizer, and are derived
+without changing retained bytes, declarations or run outcomes. Recommendation
+items remain count-only until sanitized real exports support an inspected
+adapter; severity, affected objects and remediation are not guessed. Zero
+reported findings do not prove complete application, component or query coverage.
+
 ## Hosting and deployment
 
 Supply an existing Linux Python Web App with system-assigned managed identity,
