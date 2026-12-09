@@ -12,7 +12,7 @@ from configuration import Configuration, ConfigurationError, validate_registrati
 
 ROOT = Path(__file__).parent
 RUNTIME_FILES = (
-    "app.py", "configuration.py", "discovery.py", "planning.py", "query_comparison.py", "factory.py", "engine_factory.py",
+    "app.py", "configuration.py", "discovery.py", "planning.py", "targets.py", "query_comparison.py", "factory.py", "engine_factory.py",
     "assessment_cases.py", "assessment_intake.py", "bpa.py", "connectivity.py",
     "diagnostics.py", "component_coverage.py", "requirements.txt", "startup.sh", "LICENSE",
 )

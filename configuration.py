@@ -51,7 +51,7 @@ class Configuration:
         env = os.environ if environment is None else environment
         for name in ("FACTORY_EXECUTION_ENABLED", "FACTORY_LAB_ENABLED", "FACTORY_EXAMPLES_ENABLED"):
             flag(name, env)
-        require_executor = require_executor or flag("FACTORY_LAB_ENABLED", env) or flag("FACTORY_EXECUTION_ENABLED", env)
+        require_executor = require_executor or flag("FACTORY_LAB_ENABLED", env)
         management_group = env.get("FACTORY_MANAGEMENT_GROUP_ID", "")
         subscription = env.get("AZURE_SUBSCRIPTION_ID", "")
         if bool(management_group) == bool(subscription):
@@ -73,6 +73,8 @@ class Configuration:
             value = env.get(name, "")
             optional_scope = name == "AZURE_SUBSCRIPTION_ID" and management_group
             optional_group = name == "FACTORY_ARC_RESOURCE_GROUP" and not require_executor
+            if name == "FACTORY_STORAGE_ACCOUNT" and flag("FACTORY_EXECUTION_ENABLED", env) and not value:
+                raise ConfigurationError("FACTORY_STORAGE_ACCOUNT is required for native execution evidence and locks.")
             if not value and (optional_scope or optional_group or (name != "AZURE_SUBSCRIPTION_ID" and not require_executor)):
                 values.append("")
                 continue
@@ -85,8 +87,6 @@ class Configuration:
                 except ValueError as error:
                     raise ConfigurationError(f"{name} must be a nonzero UUID.") from error
             values.append(value)
-        if flag("FACTORY_EXECUTION_ENABLED", env) and not flag("FACTORY_LAB_ENABLED", env):
-            raise ConfigurationError("Execution requires FACTORY_LAB_ENABLED=true on an approved disposable lab.")
         if executor_subscription:
             try:
                 if str(UUID(executor_subscription)).lower() != executor_subscription.lower() or not UUID(executor_subscription).int:
@@ -107,16 +107,24 @@ OWNER = os.getenv("FACTORY_OWNER_ID", "")
 LOCATION = os.getenv("FACTORY_LOCATION", "")
 
 
-def render_guest(script, run_id, operation=None):
+def render_guest(script, run_id, operation=None, target=None):
     if run_id and not re.fullmatch(r"[a-f0-9]{32}", run_id):
         raise ConfigurationError("Guest run identity must be a fixed 32-character hexadecimal ID.")
     if operation is not None and not re.fullmatch(r"[a-z-]+", operation):
         raise ConfigurationError("Guest operation must be a fixed operation name.")
-    config = Configuration.load(require_executor=True)
+    config = Configuration.load(require_executor=target is None)
+    if target is not None:
+        from targets import assignment, TARGET_KIND
+        assignment({"kind": TARGET_KIND, "targets": [target], "source": target.get("server")})
     substitutions = {
         "__SOURCE_HOST__": config.source, "__OWNER_ID__": config.owner,
         "__STORAGE_ACCOUNT__": config.storage, "__RUN_ID__": run_id,
+        "__SELECTED_TARGET__": "true" if target else "false",
+        "__MACHINE_RESOURCE_ID__": target["serverResourceId"].replace("'", "''") if target else "",
+        "__ENGINE_RESOURCE_ID__": target["resourceId"].replace("'", "''") if target else "",
     }
+    if target:
+        substitutions["__SOURCE_HOST__"] = target["server"]
     if operation is not None:
         substitutions["__OPERATION__"] = operation
     for marker, value in substitutions.items():

@@ -108,7 +108,11 @@ class Diagnostics:
         result = {"status": "empty", "notice": NOTICE, "jobs": [], "artifacts": [],
                   "errors": [], "truncated": False, "captureAllowed": False,
                   "unavailableReason": None}
-        if (run.get("kind") != KIND or run.get("source") != SOURCE
+        from targets import TARGET_KIND, assignment
+        selected = run.get("kind") == TARGET_KIND
+        if selected:
+            assignment(run)
+        if ((not selected and (run.get("kind") != KIND or run.get("source") != SOURCE))
                 or not re.fullmatch(r"[a-f0-9]{32}", run_id)):
             result["status"] = "not_applicable"
             result["unavailableReason"] = "This record has no executable owned-pilot upgrade."

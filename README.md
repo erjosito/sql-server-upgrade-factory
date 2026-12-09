@@ -14,14 +14,14 @@ deployment do not execute SQL changes.
 | Capability | Boundary |
 |---|---|
 | Discovery | Public Azure, one explicitly configured subscription or management group, optionally filtered to one resource-group name. Azure Arc machine and SQL extension inventory only. |
-| Server assignment | Select 1-400 actual Engine resource IDs into a new immutable assessment/planning record. Server, instance, full Engine/machine IDs, requested discovery scope and collection time are retained. |
+| Server assignment | Select 1-400 actual Engine resource IDs into independent immutable native target runs. Full Engine/machine IDs, default instance, discovery scope and collection time are retained. Historical planning records remain nonexecutable. |
 | Assessment intake | Private, append-only UTF-8 JSON originals, SHA256 and operator-declared scope. Narrow recognition of one SSMS SQL Server 2022 export format is not general compatibility certification. |
-| Planning | Read-only target references and persisted rollout waves. Assignments and waves do not execute upgrades. |
+| Planning | Read-only target references and persisted rollout waves. Waves do not execute upgrades; selected native runs use separately approved stages. |
 | Expert | Optional customer-registered Foundry prompt agent with reviewed Markdown grounding and strict corpus/version/citation guards. No registration is shipped. |
-| Native executor | Existing fixed experimental path only: one explicitly configured disposable Azure VM, Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to SQL Server 2022 Developer CU28, build `16.0.4325.4`. |
+| Native executor | Inventory-selected Arc machines or the existing fixed disposable pilot: Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to SQL Server 2022 Developer CU28, build `16.0.4325.4`. Every target executes independently with explicit approval. |
 
 No production SQL edition, named-instance execution, AG/FCI, replication
-orchestration, side-by-side migration, multi-server execution or on-premises
+orchestration, side-by-side migration, coordinated multi-server execution or on-premises
 checkpoint/reset is certified. SSIS, SSAS, SSRS, CLR, linked providers and client
 drivers require separate compatibility and recovery assessment. Reported
 inventory and preserved metadata are not feature-support tests. The executor's
@@ -178,6 +178,63 @@ It forces `FACTORY_EXECUTION_ENABLED`, `FACTORY_LAB_ENABLED` and
 controller and remote jobs before any deployment or restart. Never interrupt
 active or uncertain work for an application update.
 
+## Selected-target native API
+
+`POST /api/runs` with `{"resourceIds":["<full Arc SQL Engine ARM ID>"],
+"targetBuild":"16.0.4325.4"}` creates a `target-instance-upgrade-v1` run.
+One selection returns the run; multiple selections return
+`{"kind":"instance-upgrade-batch-v1","id":"<first run ID>","runs":[...]}`.
+The entire selection is validated before an atomic insert. Each target has its
+own stages, jobs, component reviews and evidence; there is no batch execution
+or implicit approval. The run list retains the latest 1000 records.
+
+Each run binds exactly one immutable `targets` entry containing `resourceId`,
+`serverResourceId`, `server` and `instance`. Before each guest command the
+controller repeats complete configured-scope discovery, verifies the live SQL
+resource's machine/instance binding, and reads the exact connected Arc machine.
+Commands use its full subscription-qualified path and actual Azure location,
+never a short-name lookup or pilot fallback. In the guest, local Arc HIMDS
+`compute.resourceId`, Windows host and connected SQL instance must match.
+The signed evidence digest, run ID and full target identities are checked
+before accepting evidence. Machine-wide Blob leases and local job protections
+prevent overlapping work; uncertain transport retains the execution lease.
+The configured pilot and a selected run for that same machine share its
+existing lease name. Do not mix controller versions during execution.
+
+Selected execution needs only discovery scope, `FACTORY_STORAGE_ACCOUNT` and
+`FACTORY_EXECUTION_ENABLED=true` configuration, plus actual resource access.
+`FACTORY_LAB_ENABLED`, ownership tags/markers, Compute VM permissions and
+disposable checkpoints are **not** required for selected targets. Default
+instance, Windows host, SQL sysadmin, standalone SQL 2019 Developer, readiness,
+component-owner plan/recovery reviews and pinned Developer media restrictions
+still apply. Named instances reject explicitly. Permissions are checked through
+real Azure/SQL operations, not a pilot allowlist.
+
+Prepare takes real COPY_ONLY/CHECKSUM backups and VERIFYONLY for every online
+persistent database, checks integrity, and records the instance baseline and
+signed media evidence without creating a demo database, login or Agent job.
+Offline databases block preparation. The operator must then POST
+`/api/runs/<id>/recovery-readiness` with exactly `approved:true` and nonempty
+`backupEvidence`, `restoreTestEvidence`, `keyRecoveryEvidence`, `recoveryPlan`
+strings (each at most 2000 characters). Provide references, never secrets:
+off-host pre-upgrade backup copies, original-version restore rehearsal,
+recoverable keys/credentials (or explicit nonapplicability), and a manual DBA
+failback runbook including approved RPO/RTO and data-loss/reconciliation.
+The immutable attestation records `recordedAt` and `baselineSha256` and is
+required before Upgrade. It is not automated proof of a successful restore.
+Upgrade rechecks readiness and component evidence before Setup. Local backups
+alone are not disaster recovery. Selected runs cannot invoke lab reset:
+recovery is the explicitly approved manual DBA restore boundary.
+
+Historical `assessment-planning-v1` and imported snapshots remain
+nonexecutable and are not migrated. The legacy empty-body pilot creation path
+retains its lab ownership and checkpoint behavior. Standalone live-connectivity
+and manual postmortem capture endpoints remain pilot-only; selected native
+Assess/Validate capture their own scoped telemetry and automatic postmortems.
+Engine smoke validation on selected machines is a metadata transaction, not
+an application write test or business acceptance. This implementation was
+validated offline only; it is not production certification.
+
 ## Evidence, networking and optional executor configuration
 
 Discovery/planning requires no VM, SQL credentials or guest access. For the
@@ -194,7 +251,7 @@ configure and approve all of:
 | `FACTORY_LOCATION` | Azure region of the existing native resources. No region is assumed. |
 | `FACTORY_STORAGE_ACCOUNT` | Customer private Blob evidence/control account. |
 | `FACTORY_LAB_ENABLED` | Exact `true` explicitly opts into fixed guest/Compute operations on a disposable lab, including read-only diagnostics. Default `false`. |
-| `FACTORY_EXECUTION_ENABLED` | Exact `true` additionally enables native pipeline submission. Default `false`. |
+| `FACTORY_EXECUTION_ENABLED` | Exact `true` enables native pipeline submission. Default `false`. Selected targets do not require lab opt-in; the legacy pilot still does. |
 
 Do not tag an existing production server as disposable to bypass these guards.
 The app does not create the guest ownership marker

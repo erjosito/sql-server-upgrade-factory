@@ -454,6 +454,14 @@ class ComponentCoverage:
 
     @staticmethod
     def _reason(run):
+        if run.get("kind") == "target-instance-upgrade-v1" and not (
+                run.get("archived") or "previewSnapshot" in run or run.get("recovery")):
+            from targets import assignment
+            try:
+                assignment(run)
+            except GateError as error:
+                return str(error)
+            return None
         if run.get("archived") or "previewSnapshot" in run or run.get("kind") != "instance-upgrade-v1" or run.get("recovery"):
             return "Archived, imported or reset historical records cannot append component owner records."
         if run.get("source") != SOURCE:

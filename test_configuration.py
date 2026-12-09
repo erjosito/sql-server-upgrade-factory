@@ -45,8 +45,11 @@ class ConfigurationTests(unittest.TestCase):
         for value in ("TRUE", "1", "", "yes"):
             with self.assertRaises(ConfigurationError):
                 Configuration.load({**self.settings, "FACTORY_EXECUTION_ENABLED": value})
-        with self.assertRaisesRegex(ConfigurationError, "disposable lab"):
-            Configuration.load({**self.settings, "FACTORY_EXECUTION_ENABLED": "true"})
+        Configuration.load({**self.settings, "FACTORY_EXECUTION_ENABLED": "true"})
+        config = Configuration.load({"AZURE_SUBSCRIPTION_ID": self.settings["AZURE_SUBSCRIPTION_ID"],
+                                     "FACTORY_STORAGE_ACCOUNT": "exampleevidence",
+                                     "FACTORY_EXECUTION_ENABLED": "true"})
+        self.assertEqual(config.source, "")
         Configuration.load({**self.settings, "FACTORY_EXECUTION_ENABLED": "true", "FACTORY_LAB_ENABLED": "true"})
 
     def test_discovery_only_needs_subscription_and_inventory_group(self):
