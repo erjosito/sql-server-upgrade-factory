@@ -21,6 +21,7 @@ from jsonschema import ValidationError, validate
 
 from configuration import Configuration, SUBSCRIPTION, GROUP, SOURCE, LOCATION, render_guest, validate_registration
 from discovery import discovery_scope, resource_pages, VISIBILITY_NOTICE
+from knowledge_base import KNOWLEDGE_LOCK, load_snapshot
 SCRIPT_DIR = Path(__file__).parent / "scripts"
 UTC = timezone.utc
 KNOWLEDGE_DIR = Path(__file__).parent / "knowledge"
@@ -32,11 +33,19 @@ ASSESSMENT_COVERAGE_NOTICE = (
 
 def knowledge_pack(directory=None):
     """Load the stable filename-ID registry and the exact deterministic registration corpus."""
+    if directory is None:
+        snapshot = load_snapshot()
+        if snapshot is not None:
+            return pack_documents(snapshot["contents"])
+    return pack_documents({path.stem: path.read_text(encoding="utf-8")
+                           for path in sorted((directory if directory is not None else KNOWLEDGE_DIR).glob("*.md"))})
+
+
+def pack_documents(document_contents):
     documents, contents = [], {}
-    for path in sorted((directory if directory is not None else KNOWLEDGE_DIR).glob("*.md")):
-        content = path.read_text(encoding="utf-8")
+    for document_id, content in sorted(document_contents.items()):
         heading = re.search(r"^#\s+(.+?)\s*#*\s*$", content, re.MULTILINE)
-        title = heading.group(1).strip() if heading else path.stem.replace("-", " ").replace("_", " ")
+        title = heading.group(1).strip() if heading else document_id.replace("-", " ").replace("_", " ")
         summary = ""
         fenced = False
         paragraphs = []
@@ -56,12 +65,12 @@ def knowledge_pack(directory=None):
             summary = paragraphs[0]
             if len(summary) > 360:
                 summary = summary[:357].rstrip() + "..."
-        documents.append({"id": path.stem, "title": title, "summary": summary})
-        contents[path.stem] = content
+        documents.append({"id": document_id, "title": title, "summary": summary})
+        contents[document_id] = content
     return {"documents": documents, "corpus": "\n\n".join(contents.values()), "contents": contents}
 
 
-KNOWLEDGE_IDS = [document["id"] for document in knowledge_pack()["documents"]]
+KNOWLEDGE_IDS = [document["id"] for document in knowledge_pack(KNOWLEDGE_DIR)["documents"]]
 ADVISORY_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": {
@@ -597,17 +606,24 @@ class Azure:
         return self._advise(context, intent="explain")
 
     def _advise(self, context, question=None, intent="question"):
+        with KNOWLEDGE_LOCK:
+            return self._advise_locked(context, question, intent)
+
+    def _advise_locked(self, context, question=None, intent="question"):
         root = Path(__file__).parent
         configuration = root / "agents" / "deployment.json"
-        if not configuration.exists():
-            raise GateError("Setup prerequisite: register the reviewed corpus in your Foundry project "
-                            "with provision_expert.py --register-only. A registered SQL Upgrade expert deployment is required.")
         try:
-            config = json.loads(configuration.read_text(encoding="utf-8"))
+            snapshot = load_snapshot()
+            if snapshot is None and not configuration.exists():
+                raise GateError("Setup prerequisite: register the reviewed corpus in your Foundry project "
+                                "with provision_expert.py --register-only. A registered SQL Upgrade expert deployment is required.")
+            config = snapshot["registration"] if snapshot else json.loads(configuration.read_text(encoding="utf-8"))
             validate_registration(config)
-        except (OSError, ValueError, TypeError) as error:
+        except GateError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError) as error:
             raise GateError("Invalid customer Foundry registration. Register the reviewed corpus before analysis.") from error
-        pack = knowledge_pack()
+        pack = pack_documents(snapshot["contents"]) if snapshot else knowledge_pack()
         corpus = pack["corpus"]
         knowledge_ids = [document["id"] for document in pack["documents"]]
         digest = hashlib.sha256(corpus.encode()).hexdigest()

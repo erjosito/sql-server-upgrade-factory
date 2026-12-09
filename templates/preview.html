@@ -79,7 +79,16 @@
       </aside>
     </section>
     <section class="knowledge-panel" id="knowledge-panel" hidden>
-      <div><p class="eyebrow">CURATED MARKDOWN / MICROSOFT SOURCES</p><h2>SQL Upgrade expert knowledge pack</h2><p>Source-linked SQL Server guidance available to the expert. Guidance does not replace instance-specific evidence or a complete support assessment.</p></div>
+      <div><p class="eyebrow">CUSTOMER-MANAGED MARKDOWN</p><h2>SQL Upgrade expert knowledge pack</h2><p>Upload reviewed UTF-8 Markdown, overwrite by uploading the same filename, or delete documents. No in-app editing. Each change registers a new Foundry agent version before activation; it does not authorize SQL work.</p></div>
+      <form id="knowledge-upload-form">
+        <label for="knowledge-file">Markdown document (.md, at most 64 KiB)</label>
+        <input id="knowledge-file" name="file" type="file" accept=".md,text/markdown" required>
+        <label><input id="knowledge-overwrite" type="checkbox">Allow overwriting an existing document with the exact same filename</label>
+        <button id="knowledge-upload" class="knowledge-button" type="submit" disabled>Upload and update expert</button>
+      </form>
+      <button id="knowledge-refresh" class="knowledge-button" type="button">Refresh document catalog</button>
+      <p id="knowledge-status" class="inventory-caption" role="status" aria-live="polite">Loading documents...</p>
+      <p class="inventory-caption">Deletion removes a document from active knowledge, not from older Foundry agent versions. Version retention is managed separately.</p>
       <ul class="knowledge-list" id="knowledge-list"><li>Loading the document catalog...</li></ul>
     </section>
     <section class="wave-plans panel" aria-labelledby="wave-plans-title">

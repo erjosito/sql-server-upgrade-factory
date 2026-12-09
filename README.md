@@ -359,6 +359,58 @@ corpus in the deployment artifact. Re-register after knowledge changes; never
 copy a new hash into an old registration. Packaging rejects stale registrations.
 Runtime also rejects changed versions and invented knowledge/evidence citations.
 
+### Customer-managed knowledge
+
+Open **Explore the knowledge pack** to upload, explicitly overwrite or delete
+documents. This first version accepts UTF-8 `.md` files only; edit documents
+outside the app and upload replacements with the exact same filename. Filenames
+become citation IDs (1-80 letters, numbers, underscores or hyphens, starting with
+a letter or number). Limits are 64 KiB per upload, 100 documents and 256 KiB for
+the whole prompt corpus. At least one document must remain. These are app bounds,
+not a guarantee that every model accepts a corpus of that size.
+
+The authenticated operator can manage the shared deployment's knowledge; there
+are no separate per-user or per-customer document ACLs. Use separate deployments
+for isolation. Review documents before uploading: their content is sent to the
+configured Foundry project and can influence advice. Uploaded text is treated as
+untrusted reference data, not permission to execute commands.
+
+Each change updates the corpus, citation schema and agent version together.
+It preserves the registered model deployment and does not create tools or grant
+execution rights. The controller checks the catalog revision to reject stale
+changes, serializes updates with advice, verifies Foundry's latest version, then
+atomically activates the documents and registration in
+`FACTORY_STATE_DIR\knowledge.json` (local default: `state\knowledge.json`).
+The first successful change copies the packaged corpus into that snapshot.
+Subsequent restarts and ZIP deployments preserve it; packaged documents no longer
+override customer changes or resurrect deleted documents. Back up this snapshot
+with the journal. Keep the supported single-process hosting configuration.
+
+Failed registration does not activate local changes. If a timeout or disk error
+occurs after Foundry created a version, retry the **same change** from the same
+catalog revision: the controller can adopt the exact matching remote definition.
+Unrelated external agent changes block updates and advice until an administrator
+reconciles them. Existing saved advice retains its original version and citations;
+deleted citations return not found, and overwritten links show current content,
+not a historical document archive.
+Deletion removes a document from the active knowledge pack, but older immutable
+Foundry agent versions still contain their previous corpora. Govern retention
+and removal of those versions separately; this app does not purge remote history.
+The registration CLI remains a packaged-corpus bootstrap tool, not a way to
+overwrite or reset an existing customer snapshot.
+
+The Web App's managed identity needs agent read/write data-plane access on the
+existing Foundry project, in addition to its existing inference access.
+**Foundry User** (formerly **Azure AI User**) at **project scope** is a built-in
+option; if already assigned, no additional role may be needed. An inference-only
+role is insufficient. A reviewed custom role can narrow this to the required
+agent operations; do not grant subscription Contributor/Owner or role-assignment
+rights to the runtime. An authorized administrator must assign permissions
+separately; the app and deployment helper do not modify RBAC. See
+[Foundry RBAC](https://learn.microsoft.com/azure/foundry/concepts/rbac-foundry).
+Verify permissions and an actual update in the customer's project before claiming
+readiness; no live Azure permissions are changed by these code changes.
+
 Without registration the app remains usable for discovery/planning, and expert
 requests explicitly report a setup prerequisite. `/health` confirms process
 health only. Before claiming expert readiness, exercise authenticated general
