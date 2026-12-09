@@ -1751,11 +1751,13 @@ function renderRun() {
     const previousPassed = !index || currentRun.stages?.[order[index - 1]]?.status === "passed" ||
       (selectedStage === "signoff" && currentRun.componentValidationResolved === true);
     execution.disabled = !enabled || running || !previousPassed || Boolean(currentRun.recovery) || Boolean(snapshot) || Boolean(currentRun.archived) ||
-      stage?.status === "passed" || (["prepare", "upgrade"].includes(selectedStage) && Boolean(stage));
+      (stage?.status === "passed" && !(selectedStage === "validate" && currentRun.applicationTestDesign?.requiresValidation)) ||
+      (["prepare", "upgrade"].includes(selectedStage) && Boolean(stage));
     if ((selectedStage === "upgrade" && currentRun.componentCoverage?.upgradeAllowed !== true) ||
         (selectedStage === "signoff" && currentRun.componentCoverage?.validationAccepted !== true)) execution.disabled = true;
     if (selectedStage === "upgrade" && currentRun.kind === "target-instance-upgrade-v1" &&
         currentRun.recoveryReadiness?.approved !== true) execution.disabled = true;
+    if (selectedStage === "signoff" && currentRun.applicationTestDesign?.signoffAllowed === false) execution.disabled = true;
     execution.textContent = snapshot ? "Recorded snapshot / execution disabled" : currentRun.archived ? "Archived run / restore before execution" : recovery ? "Historical run / create a new run" :
       stage?.status === "running" ? "Running..." : `Run ${selectedStage === "signoff" ? "sign off" : selectedStage}`;
   }
@@ -1807,6 +1809,16 @@ function renderRun() {
       appendConnectivityControls(evidence);
     }
     if (["plan", "prepare", "validate"].includes(selectedStage)) {
+      if (typeof window.FactoryApplicationValidation?.render === "function") {
+        window.FactoryApplicationValidation.render(evidence, currentRun, {api, onSaved: async runId => {
+          if (currentRun?.id === runId) await refreshRun();
+        }});
+      }
+      if (typeof window.FactoryRegression?.render === "function") {
+        window.FactoryRegression.render(evidence, currentRun, {api, onSaved: async runId => {
+          if (currentRun?.id === runId) await refreshRun();
+        }});
+      }
       if (typeof window.FactoryTelemetryEvidence?.render === "function") {
         const telemetry = element("section", "", "telemetry-evidence");
         evidence.append(telemetry);

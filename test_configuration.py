@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from app import create_app
 from configuration import Configuration, ConfigurationError, flag, render_guest
-from deploy import GUEST_FILES, RUNTIME_FILES, customer_settings, package
+from deploy import EXAMPLE_FILES, GUEST_FILES, RUNTIME_FILES, customer_settings, package
 import deploy
 from engine_factory import Azure, GateError, Store
 from factory import Azure as BaseAzure
@@ -145,7 +145,8 @@ class DeploymentTests(unittest.TestCase):
     def test_allowlisted_package_excludes_private_files_and_requires_real_registration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for relative in (*RUNTIME_FILES, *(str(Path("scripts") / name) for name in GUEST_FILES),
+            for relative in (*RUNTIME_FILES, *EXAMPLE_FILES,
+                             *(str(Path("scripts") / name) for name in GUEST_FILES),
                              str(Path("agents") / "sql-upgrade-expert.md"),
                              str(Path("data") / "assessment-cases" / "synthetic-blocked-assessment.json")):
                 path = root / relative
@@ -175,9 +176,16 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn("discovery.py", names)
                 self.assertIn("planning.py", names)
                 self.assertIn("component_coverage.py", names)
+                self.assertIn("regression.py", names)
+                self.assertIn("application_validation.py", names)
+                self.assertIn("examples/orders/app.py", names)
+                self.assertIn("examples/orders/README.md", names)
+                self.assertIn("examples/orders/requirements.txt", names)
                 self.assertIn("LICENSE", names)
                 self.assertIn("scripts/component-evidence.ps1", names)
                 self.assertIn("static/component-evidence.js", names)
+                self.assertIn("static/regression.js", names)
+                self.assertIn("static/application-validation.js", names)
                 self.assertIn("knowledge/COMPONENT-UPGRADES.md", names)
                 self.assertNotIn("agents/deployment.json", names)
                 self.assertIn("data/assessment-cases/synthetic-blocked-assessment.json", names)
@@ -190,6 +198,7 @@ class DeploymentTests(unittest.TestCase):
                 "from app import create_app; from unittest.mock import Mock; "
                 "app=create_app(azure=Mock()); "
                 "assert app.test_client().get('/health').json == {'status':'ok'}; "
+                "assert len(app.test_client().get('/api/application-example/source').json['files']) == 2; "
                 "app.extensions['factory'].pool.shutdown()"
             )
             result = subprocess.run([sys.executable, "-I", "-c", code, str(extracted)],

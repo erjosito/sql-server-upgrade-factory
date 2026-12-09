@@ -400,6 +400,93 @@ latency. Weighted mean SQL execution duration is not p95, application
 end-to-end latency, causal attribution or performance acceptance. Read-only
 assignment records cannot fabricate these native observations.
 
+### DBA database regression policies
+
+The Plan, Prepare and Validate views include an advisory **DBA database
+regression policy** panel. Append a policy with exact database names, a minimum
+execution count on each side, and absolute/percentage mean-duration increase
+limits. A query regresses only when its increase strictly exceeds **both**
+limits. Thresholds are customer decisions, not built-in recommendations.
+
+Explicitly evaluate the retained observations to save a report. Evaluation
+performs no SQL or Azure calls. Every baseline-selected query in the selected
+databases is required; a missing post-upgrade match is inconclusive, not a query
+that silently disappears from the outcome. A missing database cohort also
+makes the result inconclusive. A confirmed regression remains visible even
+when other required evidence is inconclusive. A pass covers only the selected
+baseline cohort, never the entire workload, newly appearing queries or
+application correctness. The current collector still independently selects
+the top 20 queries on each side; unmatched and omitted workload remain visible.
+
+Passing or regressing a query requires sufficient executions, comparable
+identity/windows, equal recorded compatibility levels, healthy recorded Query
+Store capture settings, and explicit DBA confirmation of comparable workload
+windows. That declaration is bound to the exact evidence present when the
+policy version is saved; new observations require a new confirmation/version.
+It is an operator declaration, not independent workload verification. Older
+snapshots without compatibility/capture metadata remain inconclusive and are
+never backfilled. `CUSTOM` capture mode is also inconclusive until its additional
+capture-policy settings can be compared. Only regular-execution duration is evaluated; CPU, abnormal
+executions, p95/p99 and business outcomes are not acceptance criteria here.
+
+Policies and evaluations are append-only sidecar records (up to 100 of each per
+run). Each report retains its exact policy, raw pre/post snapshots, relevant
+run/build/upgrade-boundary context, comparison and evidence SHA-256. Changes to
+the current evidence or latest policy mark the previous evaluation stale
+without rewriting it. Private JSON downloads preserve historical reports.
+Evidence-bearing drafts cannot be deleted; archive them instead. Archived,
+imported, reset and read-only records cannot append records; running/uncertain
+controller jobs block submissions. Existing authentication and CSRF protections
+apply. Engine validation, component gates and Signoff are unchanged.
+
+This is the first evaluation increment, not general customer-instance
+collection. Policies can be recorded on assessment/planning assignments, but
+without comparable native observations their evaluations remain inconclusive.
+Current live collection still belongs to the ownership-checked disposable
+in-place path. Follow-on work tracks separately authorized least-privilege
+customer collection (#17), independent baseline/later observations and frozen
+collection cohorts (#18), and side-by-side validation (#19). These do not grant
+upgrade authority. Direct Query Store query replay and write acceptance tests
+are not implemented.
+
+### Source-guided example application validation
+
+The [read-only Orders example](examples/orders/README.md) uses the existing
+`FactoryUpgradeDemo.dbo.Orders` fixture without initializing or changing it.
+Run it separately with a SELECT-only SQL identity, and configure
+`FACTORY_ORDERS_APP_URL=http://127.0.0.1:8090` in the controller. It is a local
+example, not a general customer-source ingestion or application connector.
+
+In Plan, Prepare or Validate, review the bundled source and explicitly consent
+before submitting it to the configured, registered Foundry agent. The model
+selects and explains source-cited cases from six reviewed read-only algorithms;
+it never supplies runnable SQL, Python or arbitrary assertions. Review the
+proposal, select its cases and approve them for that exact run and endpoint.
+Drafting or approval alone does not execute tests.
+
+Native Validate runs the approved cases after its existing SQL checks.
+Approved failures, blocked operations and inconclusive coverage block Validate
+and cannot be cleared with component-owner attestations. Source, catalog,
+runner, endpoint, run or approval changes invalidate the old acceptance;
+reapprove and rerun Validate before Signoff. Revocation also blocks Signoff,
+even if the previous execution passed. No enrollment means application tests
+are explicitly not assessed. Signed-off runs cannot append new proposals or
+decisions.
+
+Proposals, approvals/revocations and results are append-only SQLite sidecars
+linked to the run, not editable stage definitions. The stage references its
+exact result and approval digest. Proposal downloads retain source contents,
+line references, hashes and agent metadata; the journal download retains all
+approval decisions and execution results. Evidence-bearing drafts cannot be
+deleted. Existing authentication, CSRF, read-only and running-job guards apply.
+The journal is bounded to 50 proposals and 100 approvals/results per run.
+
+These are illustrative functional checks, not latency benchmarks or a complete
+business acceptance suite. Empty/insufficient test data and reconciliation
+above 500 records remain inconclusive. The runner checks application-reported
+source and SQL identity; that is not independent guest attestation. Live SQL
+connectivity and Foundry qualification require separate customer setup.
+
 ## License
 
 [MIT](LICENSE), copyright (c) 2026 erjosito. Third-party dependencies and

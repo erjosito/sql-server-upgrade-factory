@@ -94,9 +94,9 @@ function QueryStoreEvidence {
         return $result
     }
     try {
-        $databases = EvidenceRows 'SELECT name,state_desc state FROM sys.databases WHERE database_id>4 ORDER BY name'
+        $databases = EvidenceRows 'SELECT name,state_desc state,compatibility_level compatibilityLevel FROM sys.databases WHERE database_id>4 ORDER BY name'
         foreach ($db in $databases) {
-            $item = @{databaseName=$db.name;databaseState=$db.state;status='unavailable';plans=@();queries=@()}
+            $item = @{databaseName=$db.name;databaseState=$db.state;compatibilityLevel=$db.compatibilityLevel;status='unavailable';plans=@();queries=@()}
             if ($db.state -ne 'ONLINE') { $result.databases += $item; continue }
             $quoted = $db.name.Replace(']',']]')
             try {

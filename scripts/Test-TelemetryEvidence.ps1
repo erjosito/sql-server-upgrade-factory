@@ -10,7 +10,7 @@ function EvidenceRows([string]$sql) {
     if ($sql -match 'HAS_PERMS_BY_NAME') {
         return ,@(@{allowed=$(if ($script:mode -eq 'denied') { 0 } else { 1 })})
     }
-    if ($sql -match 'FROM sys.databases') { return ,@(@{name='Example';state='ONLINE'},@{name='Offline';state='OFFLINE'}) }
+    if ($sql -match 'FROM sys.databases') { return ,@(@{name='Example';state='ONLINE';compatibilityLevel=150},@{name='Offline';state='OFFLINE';compatibilityLevel=150}) }
     if ($sql -match 'sys.database_query_store_options') {
         return ,@(@{actualState=$(if ($script:mode -eq 'disabled') {'OFF'} else {'READ_WRITE'});desiredState='READ_WRITE';intervalMinutes=60})
     }
@@ -69,6 +69,7 @@ Assert ((QueryStoreEvidence -NotBeforeUtc $future -Purpose 'post_upgrade').statu
 $script:mode='captured'
 $qs=QueryStoreEvidence
 Assert ($qs.schemaVersion -eq 2) 'Comparable capture must bind schema and query identity'
+Assert ($qs.databases[0].compatibilityLevel -eq 150) 'Capture must retain the actual database compatibility level'
 Assert ($qs.databases[0].queries[0].planIds.Count -eq 2) 'Bounded plan IDs must be decoded as actual IDs'
 Assert ($qs.databases[0].queries[0].aggregateComplete -eq $true) 'Selected query metrics must cover all retained plans'
 Assert ($qs.databases[0].queries[0].totalDurationMs -eq 190) 'Collector must preserve execution-weighted query totals'

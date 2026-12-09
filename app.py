@@ -19,6 +19,8 @@ from bpa import register_bpa
 from assessment_intake import register_upgrade_assessment
 from assessment_cases import seed_assessment_case
 from query_comparison import compare_query_store
+from regression import register_regression
+from application_validation import register_application_tests
 from connectivity import register_connectivity
 from diagnostics import register_diagnostics
 from configuration import Configuration, flag
@@ -59,6 +61,8 @@ def create_app(store=None, azure=None):
     register_connectivity(app, store, factory.azure)
     register_diagnostics(app, store, factory.azure)
     register_components(app, factory.components)
+    register_regression(app, store)
+    register_application_tests(app, factory.application_tests)
 
     @app.before_request
     def authorize():
@@ -218,6 +222,8 @@ def create_app(store=None, azure=None):
         components = factory.components.for_run(recorded)
         return jsonify({**recorded, "jobs": store.jobs(run_id),
                         "queryLatencyComparison": compare_query_store(recorded),
+                        "databaseRegression": app.extensions["regression"].get(run_id),
+                        "applicationTestDesign": factory.application_tests.get(run_id),
                         "componentCoverage": components,
                         "componentValidationResolved": validation_resolved(recorded, components)})
 
@@ -266,6 +272,10 @@ def create_app(store=None, azure=None):
             store.delete_draft(run_id)
         except sqlite3.IntegrityError as error:
             if str(error) not in ("Run retains uploaded assessment evidence", "Run retains component owner evidence"):
+                if str(error) == "Run retains regression evidence":
+                    raise GateError("This run retains regression evidence and cannot be deleted. Archive it instead.") from error
+                if str(error) == "Run retains application test records":
+                    raise GateError("This run retains application test records. Archive it instead.") from error
                 raise
             if str(error) == "Run retains component owner evidence":
                 raise GateError("This run retains component owner evidence and cannot be deleted.") from error

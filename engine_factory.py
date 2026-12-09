@@ -585,6 +585,8 @@ class Factory:
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.lock = threading.Lock()
         self.components = ComponentCoverage(store)
+        from application_validation import ApplicationTests
+        self.application_tests = ApplicationTests(store, azure)
 
     def submit(self, run_id, action, approved=False, stage=None):
         with self.lock:
@@ -617,7 +619,8 @@ class Factory:
                 if index and run["stages"].get(STAGES[index - 1], {}).get("status") != "passed" and not resolved_validation:
                     raise GateError(f"Stage {STAGES[index - 1]} must pass first.")
                 previous = run["stages"].get(action, {})
-                if previous.get("status") == "passed":
+                revalidate = action == "validate" and self.application_tests.get(run_id)["requiresValidation"]
+                if previous.get("status") == "passed" and not revalidate:
                     raise GateError("Stage already completed.")
                 if action in ("prepare", "upgrade") and previous:
                     raise GateError("Never repeat a privileged operation after a partial or failed execution.")
@@ -629,6 +632,8 @@ class Factory:
                     raise GateError("Record digest-bound operator recovery readiness after Prepare before Upgrade.")
                 if action == "signoff" and not component_view["validationAccepted"]:
                     raise GateError("Component acceptance gate: " + "; ".join(component_view["acceptanceReasons"][:4]))
+                if action == "signoff":
+                    self.application_tests.require_current_validation(run)
             job = self.store.claim(run_id, action)
             self.pool.submit(self._work, run_id, action, job, approved, stage)
             return job
@@ -803,11 +808,21 @@ class Factory:
             result["componentValidationGate"] = {"schemaVersion": 1,
                 "nativeChecksPassed": all(item["status"] == "pass" for item in native_checks),
                 "nativeCheckIds": [item["id"] for item in native_checks]}
+            application = self.application_tests.validate(run["id"])
+            result["applicationTests"] = application
+            application_checks = []
+            if application["status"] != "not-approved":
+                application_checks = [check("approved-application-tests", application["status"] == "passed",
+                    {"resultId": application.get("id"), "status": application["status"]},
+                    "All explicitly approved read-only example tests pass with current bindings")]
+            result["componentValidationGate"]["additionalCheckIds"] = [item["id"] for item in application_checks]
             return [*native_checks,
+                    *application_checks,
                     check("component-test-acceptance", component_view["validationAccepted"],
                           component_view["acceptanceReasons"],
                           "Explicit component-owner test evidence bound to the exact pre/post inventory pair, separate from engine smoke checks")], result
         if stage == "signoff":
+            self.application_tests.require_current_validation(run)
             component_view = self.components.for_run(run)
             if not component_view["validationAccepted"]:
                 raise GateError("Component acceptance gate: " + "; ".join(component_view["acceptanceReasons"][:4]))
@@ -817,6 +832,8 @@ class Factory:
                 "engine": "Accepted", "instancePreservation": "Accepted",
                 "componentAcceptance": component_context(component_view),
                 "historicalValidateStatus": run.get("stages", {}).get("validate", {}).get("status"),
+                "approvedExampleTests": run.get("stages", {}).get("validate", {}).get("details", {}).get(
+                    "applicationTests", {"status": "not-approved"}),
                 "application": "Separate owner acceptance required", "performance": "Separate representative workload acceptance required",
                 "recoveryCheckpoint": (None if run.get("kind") == TARGET_KIND else run["checkpoint"]["snapshot"]),
                 "manualRecovery": run.get("recoveryReadiness")}

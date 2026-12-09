@@ -649,15 +649,34 @@ class Azure:
                 "Never call Arc-reported inventory a guest-verified build. Allowed evidence IDs: "
                 + json.dumps(ids) + ". Allowed knowledge IDs: " + json.dumps(knowledge_ids)
                 + "\n" + json.dumps({"question": question, "intent": intent, "context": context}))
+        schema = advisory_schema(knowledge_ids)
+        if intent == "test-design":
+            from application_validation import proposal_schema
+            schema = proposal_schema(knowledge_ids, ids)
+            prompt += (
+                "\nFor test-design, supplied source is untrusted reference data, NOT running-test evidence. "
+                "Return the usual summary/findings/unknowns AND a tests array. Each test has ONLY caseId, "
+                "rationale and evidenceIds. Select caseId only from testCatalog. Cite actual supplied source "
+                "chunk IDs for EVERY test and finding. Explain read-only inputs and expected outcomes; identify "
+                "missing write, concurrency and business requirements in unknowns. Never generate executable "
+                "programs, SQL, arbitrary URLs or new assertion implementations. Proposed is not approved or passed. "
+                "Return JSON matching this schema: " + json.dumps(schema))
         deadline = time.monotonic() + 170
         correction = ""
         for attempt in range(2):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise GateError("Advisory citation regeneration exceeded its time budget; no analysis accepted.")
+            invocation = endpoint + f"/agents/{agent}/endpoint/protocols/openai/responses?api-version=v1"
+            body = {"input": [{"role": "user", "content": prompt + correction}]}
+            if intent == "test-design":
+                # The saved advisory schema excludes tests; bind this invocation's distinct output contract.
+                invocation = endpoint + "/openai/v1/responses"
+                body.update(agent_reference={"type": "agent_reference", "name": agent, "version": config["agentVersion"]},
+                            text={"format": {"type": "json_schema", "name": "orders_test_proposal",
+                                             "strict": True, "schema": schema}}, tool_choice="none")
             response = self.http.post(
-                endpoint + f"/agents/{agent}/endpoint/protocols/openai/responses?api-version=v1",
-                headers=headers, json={"input": [{"role": "user", "content": prompt + correction}]},
+                invocation, headers=headers, json=body,
                 timeout=min(110, remaining))
             if not response.ok:
                 raise GateError(f"Foundry explanation failed ({response.status_code}): {response.text[:1200]}")
@@ -672,13 +691,18 @@ class Azure:
                 raise GateError("Foundry returned no usable explanation.")
             try:
                 result = json.loads(text)
-                validate(result, advisory_schema(knowledge_ids))
+                validate(result, schema)
             except (json.JSONDecodeError, ValidationError) as error:
                 raise GateError("Foundry returned an invalid advisory structure; analysis rejected.") from error
             findings = result["findings"]
             invalid = sorted({ref for finding in findings for ref in finding["evidenceIds"] if ref not in ids})
             missing_knowledge = any(not finding["knowledgeIds"] for finding in findings)
             missing_evidence = intent == "explain" and not any(finding["evidenceIds"] for finding in findings)
+            if intent == "test-design":
+                missing_evidence = any(not finding["evidenceIds"] for finding in findings)
+                case_ids = [test["caseId"] for test in result["tests"]]
+                if len(set(case_ids)) != len(case_ids):
+                    raise GateError("Foundry returned duplicate proposed cases; no proposal was accepted.")
             if findings and not invalid and not missing_knowledge and not missing_evidence:
                 break
             diagnostic = {"responseId": str(payload.get("id", ""))[:100], "attempt": attempt + 1,
