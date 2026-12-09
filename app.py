@@ -25,6 +25,7 @@ from configuration import Configuration, flag
 from planning import PLANNING_KIND, create_planning_record
 from discovery import discovery_scope
 from component_coverage import register_components, validation_resolved
+from knowledge_base import register_knowledge
 
 
 def create_app(store=None, azure=None):
@@ -58,6 +59,7 @@ def create_app(store=None, azure=None):
     register_connectivity(app, store, factory.azure)
     register_diagnostics(app, store, factory.azure)
     register_components(app, factory.components)
+    register_knowledge(app, factory.azure)
 
     @app.before_request
     def authorize():

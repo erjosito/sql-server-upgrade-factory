@@ -14,7 +14,7 @@ ROOT = Path(__file__).parent
 RUNTIME_FILES = (
     "app.py", "configuration.py", "discovery.py", "planning.py", "query_comparison.py", "factory.py", "engine_factory.py",
     "assessment_cases.py", "assessment_intake.py", "bpa.py", "connectivity.py",
-    "diagnostics.py", "component_coverage.py", "requirements.txt", "startup.sh", "LICENSE",
+    "diagnostics.py", "component_coverage.py", "knowledge_base.py", "requirements.txt", "startup.sh", "LICENSE",
 )
 GUEST_FILES = ("instance-stage.ps1", "postmortem.ps1", "telemetry-evidence.ps1", "component-evidence.ps1")
 SETTING_NAMES = {

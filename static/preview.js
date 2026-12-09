@@ -140,6 +140,8 @@ let discoveryError;
 let discoveryLoading = false;
 let currentRun;
 let controller;
+let knowledgeCatalog;
+let knowledgeBusy = false;
 const inventoryViews = new Map();
 const expertAnswers = new Map();
 const expertDrafts = new Map();
@@ -499,22 +501,89 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
 function renderKnowledge() {
   const list = document.getElementById("knowledge-list");
   list.replaceChildren();
-  const documents = controller?.knowledgeDocuments || [];
+  const documents = knowledgeCatalog?.documents || controller?.knowledgeDocuments || [];
+  document.getElementById("knowledge-upload").disabled = knowledgeBusy || !knowledgeCatalog;
+  document.getElementById("knowledge-file").disabled = knowledgeBusy;
+  document.getElementById("knowledge-overwrite").disabled = knowledgeBusy;
+  document.getElementById("knowledge-refresh").disabled = knowledgeBusy;
   if (!documents.length) list.append(element("li", "The controller has not supplied a knowledge document catalog.", "inventory-caption"));
   for (const document of documents) {
     const row = element("li");
     const copy = element("div");
-    copy.append(element("b", document.title || document.id));
+    copy.append(element("b", document.title || document.id), element("p", document.id + ".md"));
     if (document.summary) copy.append(element("p", document.summary));
     const link = element("a", "Read document");
     link.href = "/knowledge/" + encodeURIComponent(document.id);
     link.target = "_blank";
     link.rel = "noopener";
     link.setAttribute("aria-label", "Read " + (document.title || document.id));
-    row.append(copy, link);
+    const remove = element("button", "Delete", "knowledge-button");
+    remove.type = "button";
+    remove.disabled = knowledgeBusy || !knowledgeCatalog || documents.length <= 1;
+    remove.setAttribute("aria-label", "Delete " + document.id);
+    remove.addEventListener("click", () => {
+      if (window.confirm(`Delete ${document.id}.md and update the expert?`))
+        changeKnowledge("/api/knowledge/" + encodeURIComponent(document.id), {
+          revision: knowledgeCatalog.revision
+        }, "DELETE");
+    });
+    row.append(copy, link, remove);
     list.append(row);
   }
 }
+async function refreshKnowledge() {
+  const status = document.getElementById("knowledge-status");
+  try {
+    knowledgeCatalog = await api("/api/knowledge");
+    status.textContent = knowledgeCatalog.agentVersion ?
+      `Active knowledge / agent v${knowledgeCatalog.agentVersion}.` :
+      "Packaged knowledge. Initial Foundry registration is required before changes can be saved.";
+    renderKnowledge();
+  } catch (error) {
+    status.textContent = "Could not refresh knowledge: " + error.message;
+  }
+}
+async function changeKnowledge(path, body, method) {
+  if (knowledgeBusy) return;
+  knowledgeBusy = true;
+  renderKnowledge();
+  const status = document.getElementById("knowledge-status");
+  status.textContent = "Registering and verifying the Foundry version. Keep this page open...";
+  try {
+    if (body instanceof FormData) {
+      const response = await fetch(path, {method, body,
+        headers: {"X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content}});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+      knowledgeCatalog = result;
+    } else {
+      knowledgeCatalog = await api(path, body, method);
+    }
+    controller.knowledgeDocuments = knowledgeCatalog.documents;
+    document.getElementById("knowledge-upload-form").reset();
+    status.textContent = `Knowledge saved and expert updated to agent v${knowledgeCatalog.agentVersion}. Earlier advice retains its original version.`;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    knowledgeBusy = false;
+    renderKnowledge();
+  }
+}
+document.getElementById("knowledge-refresh").addEventListener("click", refreshKnowledge);
+document.getElementById("knowledge-upload-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const file = document.getElementById("knowledge-file").files[0];
+  if (!file || !knowledgeCatalog || knowledgeBusy) return;
+  if (file.size > 64 * 1024) {
+    document.getElementById("knowledge-status").textContent = "Upload a Markdown document of at most 64 KiB.";
+    return;
+  }
+  const body = new FormData();
+  body.append("file", file);
+  body.append("revision", knowledgeCatalog.revision);
+  body.append("overwrite", String(document.getElementById("knowledge-overwrite").checked));
+  changeKnowledge("/api/knowledge", body, "POST");
+});
 const sqlReleaseMajors = {2008: 10, 2012: 11, 2014: 12, 2016: 13, 2017: 14, 2019: 15, 2022: 16, 2025: 17};
 function sourceMajor(item) {
   const majors = [];
@@ -2054,6 +2123,7 @@ selectStage("discover");
   try {
     controller = await api("/api/config");
     renderKnowledge();
+    await refreshKnowledge();
     loadWavePlans();
     document.getElementById("controller-notice").textContent = controller.executionEnabled ?
       "Live inventory, read-only server assignment and separately approved execution on the configured pilot. Selection never authorizes guest work." :
