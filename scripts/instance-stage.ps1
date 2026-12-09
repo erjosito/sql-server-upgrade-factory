@@ -278,7 +278,7 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
         }
         'upgrade' {
             if ($v.major -ne 15 -or $v.edition -notmatch 'Developer' -or $v.clustered -eq 1 -or $v.hadr -eq 1) {
-                throw 'Only the standalone SQL Server 2019 lab instance can be upgraded.'
+                throw 'Only a standalone SQL Server 2019 Developer instance can be upgraded.'
             }
             $connection.Close()
             $iso = MediaSetup

@@ -1097,7 +1097,7 @@ function appendRecoveryReadiness(container) {
         const request = {approved: true};
         for (const [field] of fields) request[field] = state.values[field].trim();
         const updated = await api(`/api/runs/${encodeURIComponent(runId)}/recovery-readiness`, request);
-        if (currentRun?.id === runId) currentRun = updated;
+        if (currentRun?.id === runId) currentRun = {...currentRun, ...updated};
       } catch (error) { state.error = error.message; }
       finally {
         state.saving = false;

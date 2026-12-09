@@ -557,7 +557,7 @@ def recovery_ready(run):
     return record.get("approved") is True and record.get("baselineSha256") == baseline_digest(run)
 
 
-def preservation(before, after):
+def preservation(before, after, *, include_fixture=True):
     checks = [
         check("instance-identity", before["serverName"] == after["serverName"], after["serverName"], before["serverName"]),
         check("collation-preserved", before["collation"] == after["collation"], after["collation"], before["collation"])]
@@ -569,10 +569,13 @@ def preservation(before, after):
         checks.append(check(key + "-preserved", expected.issubset(observed),
                             {"before": len(expected), "after": len(observed), "missing": sorted(expected - observed)},
                             "Every captured artifact preserved; new system artifacts may be added"))
+    if include_fixture:
+        checks.append(check("fixture-preserved", before["fixture"] == after["fixture"], after["fixture"], before["fixture"]))
     checks.extend([
-        check("fixture-preserved", before["fixture"] == after["fixture"], after["fixture"], before["fixture"]),
         check("database-integrity", after["integrityOk"], after["integrityOk"], True),
-        check("smoke-transaction", after["smokeOk"], after["smokeOk"], True)])
+        check("smoke-transaction" if include_fixture else "local-metadata-transaction",
+              after["smokeOk"], after["smokeOk"],
+              True if include_fixture else "Local metadata transaction only; application tests require owner evidence")])
     return checks
 
 
@@ -793,7 +796,7 @@ class Factory:
             component_view = self.components.for_run({**run, "stages": {**run["stages"],
                 "validate": {"details": result}}})
             native_checks = [check("live-target-build", result["version"] == TARGET_BUILD, result["version"], TARGET_BUILD),
-                    *preservation(run["baseline"], result),
+                    *preservation(run["baseline"], result, include_fixture=run.get("kind") != TARGET_KIND),
                     check("component-post-inventory-scope", component_view["postScopeComplete"],
                           {"postInventoryDigest": component_view["postInventoryDigest"],
                            "error": component_view["postInventoryError"]}, "Complete bounded post-upgrade component observations")]
@@ -808,13 +811,13 @@ class Factory:
             component_view = self.components.for_run(run)
             if not component_view["validationAccepted"]:
                 raise GateError("Component acceptance gate: " + "; ".join(component_view["acceptanceReasons"][:4]))
-            return [check("operator-signoff", True, "Explicit operator approval", "Accept verified lab engine and preservation outcomes"),
+            return [check("operator-signoff", True, "Explicit operator approval", "Accept verified engine and preservation outcomes"),
                     check("component-owner-acceptance", True, component_context(component_view),
                           "Recorded component-owner attestations with reference-backed tests; not an automated package certification")], {
                 "engine": "Accepted", "instancePreservation": "Accepted",
                 "componentAcceptance": component_context(component_view),
                 "historicalValidateStatus": run.get("stages", {}).get("validate", {}).get("status"),
-                "application": "Not assessed by this lab", "performance": "Not assessed by this lab",
+                "application": "Separate owner acceptance required", "performance": "Separate representative workload acceptance required",
                 "recoveryCheckpoint": (None if run.get("kind") == TARGET_KIND else run["checkpoint"]["snapshot"]),
                 "manualRecovery": run.get("recoveryReadiness")}
         raise GateError("Unsupported stage.")

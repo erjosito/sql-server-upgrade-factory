@@ -130,7 +130,12 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(result["stages"]["upgrade"]["status"], "passed", result["stages"]["upgrade"])
         self.assertEqual(self.lab.lock_target, result["targets"][0])
         self.assertEqual(self.lab.calls.count("upgrade"), 1)
-        self.assertEqual(self.do("validate")["stages"]["validate"]["status"], "passed")
+        validation = self.do("validate")["stages"]["validate"]
+        self.assertEqual(validation["status"], "passed")
+        check_ids = {check["id"] for check in validation["checks"]}
+        self.assertIn("local-metadata-transaction", check_ids)
+        self.assertNotIn("fixture-preserved", check_ids)
+        self.assertNotIn("smoke-transaction", check_ids)
         self.assertEqual(self.do("signoff", True)["stages"]["signoff"]["status"], "passed")
         with self.assertRaisesRegex(GateError, "manual"):
             self.do("recover", True)

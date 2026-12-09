@@ -194,7 +194,8 @@ function sourceBetween(source, start, end) {
 
   context.recoveryReadinessViews = new Map();
   context.selectedStage = "prepare";
-  context.currentRun = {id: "native-one", kind: "target-instance-upgrade-v1", stages: {}};
+  context.currentRun = {id: "native-one", kind: "target-instance-upgrade-v1", stages: {},
+    componentCoverage: {upgradeAllowed: true}};
   vm.runInContext(sourceBetween(source, "function appendRecoveryReadiness(", "function appendConnectivityControls("), context);
   const beforePrepare = new Element();
   context.appendRecoveryReadiness(beforePrepare);
@@ -227,11 +228,14 @@ function sourceBetween(source, start, end) {
     "Failure must preserve evidence drafts");
   context.api = async (route, body) => {
     calls.push({route, body});
-    return {...context.currentRun, recoveryReadiness: {...body, baselineSha256: "a".repeat(64)}};
+    const {componentCoverage, ...record} = context.currentRun;
+    return {...record, recoveryReadiness: {...body, baselineSha256: "a".repeat(64)}};
   };
   await failedNodes.find(node => node.tag === "form").listeners.submit({preventDefault() {}});
   assert.equal(calls.at(-1).route, "/api/runs/native-one/recovery-readiness");
   assert.equal(calls.at(-1).body.approved, true);
+  assert.equal(context.currentRun.componentCoverage.upgradeAllowed, true,
+    "Recording recovery readiness must retain computed eligibility from the run DTO");
   assert.deepEqual(Object.keys(calls.at(-1).body).sort(),
     ["approved", "backupEvidence", "keyRecoveryEvidence", "recoveryPlan", "restoreTestEvidence"]);
   const recordedReadiness = new Element();

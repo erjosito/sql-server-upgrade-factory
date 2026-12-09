@@ -85,7 +85,7 @@ complete Arc onboarding or current SQL engine state.
 
 See the [Resource Graph scope and pagination contract](https://learn.microsoft.com/en-us/rest/api/azureresourcegraph/resourcegraph/resources/resources?view=rest-azureresourcegraph-resourcegraph-2022-10-01).
 
-## Assign servers without enabling execution
+## Create target-bound upgrade runs
 
 Choose **New upgrade run**, select discovered Engine rows and create a record.
 Alternatively, in the Discover inventory, combine text search with **SQL version**
@@ -100,12 +100,17 @@ Missing metadata is shown as **Not reported**.
 The server refreshes inventory and re-resolves all full IDs before saving.
 Unresolved machines/instances, stale selections and incomplete pagination are
 rejected. Equal host/instance names in different subscriptions remain distinct.
-The recorded discovery stage is **observed**, not a passed guest assessment.
+Each selected instance creates an independent `target-instance-upgrade-v1` run.
+Creating a run does not execute guest commands. Select the run and execute
+Discover, Assess and subsequent stages explicitly. Discover records Arc
+observations; it is not a guest assessment. Native execution requires
+`FACTORY_EXECUTION_ENABLED=true`, the documented Azure/SQL access and
+stage-specific prerequisites and approvals.
 
-These records use `assessment-planning-v1`. They have no native action path,
-even when the controller's execution switch is on. There is no target-rebinding
-endpoint. Archive records instead of replacing their scope or evidence.
-Native pilot records retain their separate, fixed executor guards.
+Historical `assessment-planning-v1` records remain nonexecutable; create new
+target-bound runs instead of changing their scope or evidence. There is no
+target-rebinding endpoint. Native pilot records retain their separate, fixed
+executor guards.
 
 Use **Rename run** for a display name of up to 120 printable, single-line
 characters, or leave it blank to restore the automatic label. Names do not
@@ -213,7 +218,9 @@ real Azure/SQL operations, not a pilot allowlist.
 Prepare takes real COPY_ONLY/CHECKSUM backups and VERIFYONLY for every online
 persistent database, checks integrity, and records the instance baseline and
 signed media evidence without creating a demo database, login or Agent job.
-Offline databases block preparation. The operator must then POST
+Offline databases block preparation. The operator then records evidence using
+the **Backup-based recovery readiness** form in Prepare or Upgrade. The same
+operation is available through POST
 `/api/runs/<id>/recovery-readiness` with exactly `approved:true` and nonempty
 `backupEvidence`, `restoreTestEvidence`, `keyRecoveryEvidence`, `recoveryPlan`
 strings (each at most 2000 characters). Provide references, never secrets:
