@@ -125,7 +125,7 @@ const stages = {
   signoff: {
     title: "Accept the change with explicit scope", state: "Not approved",
     description: "Record the operator's decision alongside evidence and unresolved risks. The AI expert advises, but cannot accept its own recommendation.",
-    action: "Accept demonstrated outcomes", actionCopy: "Explicit operator approval accepts the recorded lab engine and preservation outcomes. Application, performance and component acceptance require separate evidence."
+    action: "Accept demonstrated outcomes", actionCopy: "Explicit operator approval accepts the recorded engine and preservation outcomes. Application, performance and component acceptance require separate evidence."
   }
 };
 function element(tag, text, className) {
@@ -155,6 +155,7 @@ const bpaEvidence = new Map();
 const assessmentIntake = new Map();
 const connectivityViews = new Map();
 const diagnosticViews = new Map();
+const recoveryReadinessViews = new Map();
 let renderedStageContext;
 let lifecycleBusy = false;
 function stageViewKey() {
@@ -314,10 +315,23 @@ function appendVersionChart(container, instances) {
   container.append(figure);
 }
 
+function physicalLocation(item) {
+  return ["name", "city", "district", "countryOrRegion"]
+    .map(field => item.locationData?.[field]).filter(Boolean).join(", ") || "Not reported";
+}
+function selectableEngine(item, inventory) {
+  return Boolean(item.id && item.machineResourceId && item.host && item.instanceName &&
+    item.instanceName.toUpperCase() === "MSSQLSERVER" && inventory?.paginationComplete === true);
+}
 function appendInventoryTable(container, items, kind, formatTime) {
   const key = `${currentRun?.id || "live"}:${discoveryScope()}:${kind}`;
   if (!inventoryViews.has(key)) inventoryViews.set(key, {search: "", top: 0, left: 0});
   const view = inventoryViews.get(key);
+  const inventory = currentRun ? currentRun.stages?.discover?.details : discovery;
+  const selectable = kind === "engine";
+  if (!view.selected) view.selected = new Set();
+  const eligibleIds = new Set(items.filter(item => selectableEngine(item, inventory)).map(item => item.id));
+  for (const id of view.selected) if (!eligibleIds.has(id)) view.selected.delete(id);
   const label = element("label", kind === "engine" ? "Search Database Engine instances" : "Search SQL services", "inventory-search-label");
   label.htmlFor = `inventory-search-${kind}`;
   const search = element("input", "", "inventory-search");
@@ -325,6 +339,33 @@ function appendInventoryTable(container, items, kind, formatTime) {
   search.type = "search";
   search.placeholder = "Server, instance, version, status...";
   search.value = view.search;
+  const filters = element("div", "", "inventory-filters");
+  const selectors = [];
+  if (selectable) {
+    for (const [field, title, valueOf] of [
+      ["version", "SQL version", item => item.version || "Not reported"],
+      ["location", "Physical location", physicalLocation]
+    ]) {
+      const wrapper = element("div");
+      const label = element("label", title, "inventory-search-label");
+      label.htmlFor = `inventory-${field}-${kind}`;
+      const select = element("select", "", "inventory-search");
+      select.id = label.htmlFor;
+      const all = element("option", `All ${title.toLowerCase()}s`);
+      all.value = "";
+      select.append(all);
+      const values = [...new Set(items.map(valueOf))].sort((a, b) => a.localeCompare(b));
+      for (const value of values) {
+        const option = element("option", value);
+        option.value = value;
+        select.append(option);
+      }
+      select.value = values.includes(view[field]) ? view[field] : "";
+      selectors.push({field, select, valueOf});
+      wrapper.append(label, select);
+      filters.append(wrapper);
+    }
+  }
   const count = element("p", "", "inventory-caption");
   count.setAttribute("role", "status");
   const scroll = element("div", "", "inventory-table-scroll");
@@ -336,6 +377,7 @@ function appendInventoryTable(container, items, kind, formatTime) {
   const columns = [
     ["Server", item => item.host || item.name],
     ["Instance", item => item.instanceName],
+    ["Physical location", physicalLocation],
     ["Subscription", item => item.subscriptionId],
     ["Resource group", item => item.resourceGroup],
     [kind === "engine" ? "Engine version" : "Service type", item => kind === "engine" ? item.version : item.serviceType],
@@ -349,6 +391,21 @@ function appendInventoryTable(container, items, kind, formatTime) {
   ];
   const head = element("thead");
   const headings = element("tr");
+  const selectVisible = element("input");
+  const selectionStatus = element("p", "", "inventory-caption");
+  selectionStatus.setAttribute("role", "status");
+  const createSelected = element("button", "New upgrade run for selected instances", "knowledge-button");
+  createSelected.type = "button";
+  const clearSelected = element("button", "Clear selection", "knowledge-button");
+  clearSelected.type = "button";
+  if (selectable) {
+    const cell = element("th");
+    cell.scope = "col";
+    selectVisible.type = "checkbox";
+    selectVisible.setAttribute("aria-label", "Select all shown eligible instances");
+    cell.append(selectVisible);
+    headings.append(cell);
+  }
   for (const title of [...columns.map(([title]) => title), "Resource"]) {
     const cell = element("th", title);
     cell.scope = "col";
@@ -358,6 +415,22 @@ function appendInventoryTable(container, items, kind, formatTime) {
   const body = element("tbody");
   const rows = items.map(item => {
     const row = element("tr");
+    const checkbox = element("input");
+    if (selectable) {
+      const cell = element("td");
+      checkbox.type = "checkbox";
+      checkbox.disabled = !eligibleIds.has(item.id);
+      checkbox.checked = view.selected.has(item.id);
+      checkbox.setAttribute("aria-label", `Select ${item.host || item.name} / ${item.instanceName || "unresolved instance"} / ${item.id || "unresolved resource"}`);
+      if (checkbox.disabled) checkbox.title = "Complete discovery and a resolved Arc machine/default MSSQLSERVER instance are required. Named-instance execution is not implemented.";
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) view.selected.add(item.id);
+        else view.selected.delete(item.id);
+        updateSelection();
+      });
+      cell.append(checkbox);
+      row.append(cell);
+    }
     const values = columns.map(([, value]) => value(item));
     for (const value of values) row.append(element("td", value || "Not reported"));
     const resource = element("td");
@@ -371,23 +444,60 @@ function appendInventoryTable(container, items, kind, formatTime) {
     } else resource.textContent = "Not reported";
     row.append(resource);
     body.append(row);
-    return {row, text: [...values, item.id].filter(Boolean).join(" ").toLocaleLowerCase()};
+    return {row, item, checkbox, text: [...values, item.id].filter(Boolean).join(" ").toLocaleLowerCase()};
   });
+  const updateSelection = () => {
+    const visible = rows.filter(entry => !entry.row.hidden && !entry.checkbox.disabled);
+    const checked = visible.filter(entry => view.selected.has(entry.item.id)).length;
+    selectVisible.disabled = !visible.length;
+    selectVisible.checked = visible.length > 0 && checked === visible.length;
+    selectVisible.indeterminate = checked > 0 && checked < visible.length;
+    const hidden = rows.filter(entry => entry.row.hidden && view.selected.has(entry.item.id)).length;
+    selectionStatus.textContent = `${view.selected.size} instances selected${hidden ? ` (${hidden} hidden by filters)` : ""}. Select 1 to 400. Each instance gets its own upgrade run; stages require explicit execution.`;
+    createSelected.disabled = view.selected.size < 1 || view.selected.size > 400 || !controller?.targetBuild;
+    clearSelected.disabled = !view.selected.size;
+  };
   const filter = () => {
     const query = search.value.trim().toLocaleLowerCase();
     view.search = search.value;
+    for (const {field, select} of selectors) view[field] = select.value;
     let visible = 0;
     for (const entry of rows) {
-      entry.row.hidden = !entry.text.includes(query);
+      entry.row.hidden = !entry.text.includes(query) || selectors.some(({select, valueOf}) =>
+        select.value && valueOf(entry.item) !== select.value);
       if (!entry.row.hidden) visible++;
     }
     count.textContent = `${visible} of ${items.length} ${kind === "engine" ? "instances" : "services"} shown${visible ? "." : ". No matching resources."}`;
+    if (selectable) updateSelection();
   };
   search.addEventListener("input", filter);
+  for (const {select} of selectors) select.addEventListener("change", filter);
+  selectVisible.addEventListener("change", () => {
+    for (const entry of rows.filter(entry => !entry.row.hidden && !entry.checkbox.disabled)) {
+      entry.checkbox.checked = selectVisible.checked;
+      if (selectVisible.checked) view.selected.add(entry.item.id);
+      else view.selected.delete(entry.item.id);
+    }
+    updateSelection();
+  });
+  clearSelected.addEventListener("click", () => {
+    view.selected.clear();
+    for (const entry of rows) entry.checkbox.checked = false;
+    updateSelection();
+  });
+  createSelected.addEventListener("click", () => openNewRun([...view.selected]));
   scroll.addEventListener("scroll", () => { view.top = scroll.scrollTop; view.left = scroll.scrollLeft; });
   table.append(head, body);
   scroll.append(table);
-  container.append(label, search, count, scroll);
+  container.append(label, search);
+  if (selectable) container.append(filters, element("p",
+    "Physical location uses Arc machine location metadata, not the Azure resource region. Unreported locations remain unknown.", "inventory-caption"));
+  container.append(count, scroll);
+  if (selectable) {
+    const actions = element("div", "", "inventory-selection-actions");
+    actions.append(createSelected, clearSelected);
+    container.append(selectionStatus, actions);
+  }
   scroll.scrollTop = view.top;
   scroll.scrollLeft = view.left;
   filter();
@@ -455,7 +565,7 @@ function selectStage(name) {
     const search = document.getElementById(searchFocus.id);
     if (search) {
       search.focus({preventScroll: true});
-      search.setSelectionRange(searchFocus.start, searchFocus.end);
+      if (typeof searchFocus.start === "number") search.setSelectionRange(searchFocus.start, searchFocus.end);
     }
     if (preservePage) window.scrollTo(pagePosition.x, pagePosition.y);
   }
@@ -788,7 +898,7 @@ function appendPlanSummary(container) {
     for (const candidate of options.result.candidates || []) {
       const item = element("li");
       item.append(element("b", candidate.label + (candidate.id === options.result.selectedCandidateId ? " / configured selection" : "")),
-        element("p", `${candidate.targetBuild ? "Build " + candidate.targetBuild + ". " : ""}${candidate.executionAvailable ? "Configured demo execution path only; gates and approval still apply." : "Reference only; execution unavailable."}`));
+        element("p", `${candidate.targetBuild ? "Build " + candidate.targetBuild + ". " : ""}${candidate.executionAvailable ? "Native execution path available; readiness checks and approval still apply." : "Reference only; execution unavailable."}`));
       const eligibility = element("dl", "", "inventory-facts");
       for (const [label, value] of Object.entries(typeof candidate.eligibility === "object" && candidate.eligibility ?
         candidate.eligibility : {eligibility: candidate.eligibility}))
@@ -920,6 +1030,83 @@ async function loadConnectivity(runId, capture = false) {
     state.capturing = false;
     if (currentRun?.id === runId && selectedStage === "plan") renderRun();
   }
+}
+function appendRecoveryReadiness(container) {
+  if (currentRun?.kind !== "target-instance-upgrade-v1") return;
+  const panel = element("section", "", "recovery-readiness inventory-card");
+  panel.append(element("h3", "Backup-based recovery readiness"),
+    element("p", "Selected-server runs do not create or restore a disposable VM checkpoint. Before upgrading, record evidence for off-host pre-upgrade backups, an original-version restore rehearsal, key recovery and an approved DBA failback plan. References are operator attestations, not automated verification.", "inventory-caption"));
+  const runId = currentRun.id;
+  if (!recoveryReadinessViews.has(runId)) recoveryReadinessViews.set(runId, {values: {}});
+  const state = recoveryReadinessViews.get(runId);
+  if (currentRun.stages?.prepare?.status !== "passed") {
+    panel.append(element("p", "Complete Prepare before recording recovery readiness.", "inventory-caption"));
+    container.append(panel);
+    return;
+  }
+  const fields = [
+    ["backupEvidence", "Off-host pre-upgrade backup evidence"],
+    ["restoreTestEvidence", "Original-version restore rehearsal evidence"],
+    ["keyRecoveryEvidence", "Key/credential recovery evidence (or explicit not-applicable explanation)"],
+    ["recoveryPlan", "Approved DBA failback runbook and RPO/RTO/data-loss acceptance"]
+  ];
+  if (currentRun.recoveryReadiness) {
+    panel.append(element("p", "Recovery readiness recorded by the operator. This does not claim that the factory performed a restore.", "inventory-caption"));
+    const facts = element("dl", "", "inventory-facts");
+    for (const [field, title] of fields)
+      facts.append(element("dt", title), element("dd", currentRun.recoveryReadiness[field] || "Not recorded"));
+    panel.append(facts);
+  } else if (currentRun.archived || currentRun.previewSnapshot || currentRun.stages?.upgrade) {
+    panel.append(element("p", "Recovery readiness cannot be added to archived/snapshot runs or after an Upgrade attempt.", "inventory-caption"));
+  } else {
+    const form = element("form");
+    for (const [field, title] of fields) {
+      const label = element("label", title, "inventory-search-label");
+      label.htmlFor = `recovery-${field}`;
+      const input = element("textarea", "", "inventory-search");
+      input.id = label.htmlFor;
+      input.required = true;
+      input.maxLength = 2000;
+      input.rows = 2;
+      input.value = state.values[field] || "";
+      input.disabled = Boolean(state.saving);
+      input.addEventListener("input", () => { state.values[field] = input.value; });
+      form.append(label, input);
+    }
+    const label = element("label", "", "inventory-caption");
+    const approved = element("input");
+    approved.type = "checkbox";
+    approved.required = true;
+    approved.checked = Boolean(state.approved);
+    approved.disabled = Boolean(state.saving);
+    approved.addEventListener("change", () => { state.approved = approved.checked; });
+    label.append(approved, element("span", " I confirm these references describe the selected server's recovery readiness. Do not enter credentials or secrets."));
+    const feedback = element("p", state.error || "", state.error ? "inventory-error" : "inventory-caption");
+    feedback.setAttribute("role", "status");
+    const save = element("button", state.saving ? "Recording..." : "Record recovery readiness", "knowledge-button");
+    save.type = "submit";
+    save.disabled = Boolean(state.saving) || busy();
+    form.append(label, feedback, save);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (state.saving || busy() || !approved.checked || fields.some(([field]) => !state.values[field]?.trim())) return;
+      state.saving = true;
+      state.error = undefined;
+      save.disabled = true;
+      try {
+        const request = {approved: true};
+        for (const [field] of fields) request[field] = state.values[field].trim();
+        const updated = await api(`/api/runs/${encodeURIComponent(runId)}/recovery-readiness`, request);
+        if (currentRun?.id === runId) currentRun = updated;
+      } catch (error) { state.error = error.message; }
+      finally {
+        state.saving = false;
+        if (currentRun?.id === runId) selectStage(selectedStage);
+      }
+    });
+    panel.append(form);
+  }
+  container.append(panel);
 }
 function appendConnectivityControls(container) {
   const panel = element("section", "", "plan-summary connectivity-controls");
@@ -1533,7 +1720,7 @@ function renderRun() {
     "Historical run. A later environment change means these Upgrade results do not describe the current source. Fresh verification is required. Internal executor audit is retained in the private evidence download; it is not proof of backup-based recovery." : "";
   history.dataset.state = "neutral";
   renderRecovery();
-  document.getElementById("new-run").disabled = running;
+  document.getElementById("new-run").disabled = !controller?.targetBuild;
   const download = document.getElementById("download-evidence");
   download.hidden = !currentRun;
   if (currentRun) download.href = `/api/runs/${encodeURIComponent(currentRun.id)}/evidence`;
@@ -1567,6 +1754,8 @@ function renderRun() {
       stage?.status === "passed" || (["prepare", "upgrade"].includes(selectedStage) && Boolean(stage));
     if ((selectedStage === "upgrade" && currentRun.componentCoverage?.upgradeAllowed !== true) ||
         (selectedStage === "signoff" && currentRun.componentCoverage?.validationAccepted !== true)) execution.disabled = true;
+    if (selectedStage === "upgrade" && currentRun.kind === "target-instance-upgrade-v1" &&
+        currentRun.recoveryReadiness?.approved !== true) execution.disabled = true;
     execution.textContent = snapshot ? "Recorded snapshot / execution disabled" : currentRun.archived ? "Archived run / restore before execution" : recovery ? "Historical run / create a new run" :
       stage?.status === "running" ? "Running..." : `Run ${selectedStage === "signoff" ? "sign off" : selectedStage}`;
   }
@@ -1589,6 +1778,7 @@ function renderRun() {
       evidence.append(element("p", progress, "inventory-caption"));
     }
     if (stage?.error) evidence.append(element("p", stage.error, "inventory-error"));
+    if (["prepare", "upgrade"].includes(selectedStage)) appendRecoveryReadiness(evidence);
     if (selectedStage === "assess" && stage) {
       if (importedCase) appendAssessmentCase(evidence);
       const provenance = element("div", "", "assessment-provenance");
@@ -1827,7 +2017,10 @@ async function loadRuns(selectedId) {
     const canonicalCase = isAssessmentCase(run) && run.id === "synthetic-blocked-assessment";
     const label = canonicalCase ? `SYNTHETIC blocked example | ${new Date(run.created).toLocaleString()} | ${run.id.slice(0, 8)}` :
       `${run.archived ? "Archived / " : ""}${run.kind === "assessment-planning-v1" ? "Assessment/planning record / non-executable / " : ""}${isAssessmentCase(run) ? "Synthetic assessment example / non-executable / " + run.source + " / " : ""}${outcome}${reset} | ${new Date(run.created).toLocaleString()} | ${run.id.slice(0, 8)}`;
-    const option = element("option", run.displayName ? `${run.displayName} / ${label}` : label);
+    const targetLabel = (run.targets || []).map(target => `${target.server} / ${target.instance}`).join(", ");
+    const scopedLabel = targetLabel ? `${targetLabel} | ${label}` : label;
+    const option = element("option", run.displayName ? `${run.displayName} / ${scopedLabel}` : scopedLabel);
+    option.title = (run.targets || []).map(target => target.resourceId || `${target.server} / ${target.instance}`).join("\n");
     if (canonicalCase) option.title = `${run.archived ? "Archived / " : ""}Synthetic assessment example / non-executable / ${run.source} / ${outcome}`;
     option.value = run.id;
     selector.append(option);
@@ -1911,9 +2104,9 @@ async function act(action) {
   }
   const approved = ["prepare", "upgrade", "signoff"].includes(action);
   const messages = {
-    prepare: "Prepare the dedicated lab baseline, verified backups and Microsoft media? This operation can stop SQL services and interrupt VM availability. It does not test a database restore.",
+    prepare: `Prepare ${currentRun?.source || "the selected server"}: capture the baseline, verify pre-upgrade backups and stage Microsoft media? Legacy pilot preparation can stop SQL services and interrupt VM availability. This does not test a database restore.`,
     upgrade: `Run SQL Server Setup and CU servicing on ${currentRun?.source || "the configured source"}? This replaces the SQL 2019 engine and requires an outage.`,
-    signoff: "Accept the recorded lab engine and preservation outcomes? Application, performance and backup-restore acceptance remain separate."
+    signoff: "Accept the recorded engine and preservation outcomes? Application, performance and backup-restore acceptance remain separate."
   };
   if (approved && !window.confirm(messages[action])) return;
   try {
@@ -1924,7 +2117,7 @@ async function act(action) {
     document.getElementById("job-status").textContent = error.message;
   }
 }
-async function openNewRun() {
+async function openNewRun(resourceIds = []) {
   const dialog = document.getElementById("new-run-dialog");
   const choices = document.getElementById("new-run-targets");
   const status = document.getElementById("new-run-status");
@@ -1937,35 +2130,39 @@ async function openNewRun() {
   try {
     const inventory = await api("/api/discovery");
     discovery = inventory;
+    const requested = new Set(resourceIds.map(id => id.toLowerCase()));
+    const eligible = new Set(inventory.instances.filter(item => selectableEngine(item, inventory))
+      .map(item => item.id.toLowerCase()));
+    if ([...requested].some(id => !eligible.has(id)))
+      throw new Error("Some selected instances are no longer available or resolved in fresh discovery. Refresh the inventory and review your selection; no run was created.");
     choices.append(element("p", `Inventory collected: ${inventory.collectedAt ? new Date(inventory.collectedAt).toLocaleString() : "not reported"}.`, "inventory-caption"));
     let supported = false;
     for (const item of inventory.instances) {
       const host = item.host || item.name;
-      const eligible = Boolean(item.id && item.machineResourceId && item.host && item.instanceName &&
-        inventory.paginationComplete);
+      const eligible = selectableEngine(item, inventory);
       const label = element("label", "", "new-run-choice");
       const radio = element("input");
       radio.type = "checkbox";
       radio.name = "new-run-target";
       radio.value = item.id;
       radio.disabled = !eligible;
-      radio.checked = false;
+      radio.checked = eligible && requested.has(item.id.toLowerCase());
       radio.addEventListener("change", () => {
         const count = choices.querySelectorAll('input:checked').length;
         create.disabled = count < 1 || count > 400;
       });
       if (eligible) supported = true;
       label.append(radio, element("span", `${host || "Server not reported"} / ${item.instanceName || "Instance not reported"}`),
-        element("small", eligible ? `${item.id} / planning only` : "Unresolved machine/instance; selection unavailable"));
+        element("small", eligible ? item.id : "Requires a resolved Arc machine/default MSSQLSERVER instance; named-instance execution is not implemented"));
       choices.append(label);
     }
     status.textContent = !inventory.instances.length ? "No Arc Database Engine instances were returned." :
-      !supported ? "No Engine resolves to an observed Arc machine and instance. Selection is unavailable." :
-      "Select 1 to 400 Engines for a read-only assessment/planning record. IDs are checked again against fresh discovery at creation. Selection never authorizes guest execution.";
-    create.disabled = true;
+      !supported ? "No Engine resolves to an observed Arc machine and supported default instance. Selection is unavailable." :
+      "Select 1 to 400 Engines. Each instance gets an independent upgrade run. IDs are checked against fresh discovery at creation. No guest operation starts until you execute a stage.";
+    create.disabled = requested.size < 1 || requested.size > 400;
   } catch (error) { status.textContent = error.message; }
 }
-document.getElementById("new-run").addEventListener("click", openNewRun);
+document.getElementById("new-run").addEventListener("click", () => openNewRun());
 document.getElementById("rename-run").addEventListener("click", renameCurrentRun);
 document.getElementById("delete-draft").addEventListener("click", () => updateRunLifecycle(true));
 document.getElementById("archive-run").addEventListener("click", () => updateRunLifecycle(false));
@@ -2008,10 +2205,15 @@ document.getElementById("new-run-form").addEventListener("submit", async event =
   const button = document.getElementById("create-run");
   if (button.disabled) return;
   button.disabled = true;
+  let createdRuns;
   try {
-    currentRun = await api("/api/runs", {resourceIds: Array.from(
+    const result = await api("/api/runs", {resourceIds: Array.from(
       document.querySelectorAll('#new-run-targets input:checked'), input => input.value),
       targetBuild: controller.targetBuild});
+    createdRuns = result.kind === "instance-upgrade-batch-v1" ? result.runs : [result];
+    if (!Array.isArray(createdRuns) || !createdRuns.length || !createdRuns.every(run => run?.id))
+      throw new Error("Run creation returned an invalid response. Reload run history before retrying.");
+    currentRun = createdRuns[0];
   } catch (error) {
     document.getElementById("new-run-status").textContent = error.message;
     button.disabled = false;
@@ -2022,7 +2224,7 @@ document.getElementById("new-run-form").addEventListener("submit", async event =
   selectStage("discover");
   const feedback = document.getElementById("run-feedback");
   feedback.hidden = false;
-  feedback.textContent = "Assessment/planning record created with immutable Engine and machine IDs. Discovery observations were retained. No guest or SQL operation executed, and this record cannot run native stages.";
+  feedback.textContent = `${createdRuns.length === 1 ? "Upgrade run created" : `${createdRuns.length} independent upgrade runs created; the first is selected`}. Engine and machine identities are fixed. No guest or SQL operation has started. Execute stages for each run from the upgrade-run selector.`;
   try { await loadRuns(currentRun.id); }
   catch (error) { feedback.textContent += " Could not refresh run history: " + error.message; }
 });
@@ -2056,8 +2258,8 @@ selectStage("discover");
     renderKnowledge();
     loadWavePlans();
     document.getElementById("controller-notice").textContent = controller.executionEnabled ?
-      "Live inventory, read-only server assignment and separately approved execution on the configured pilot. Selection never authorizes guest work." :
-      "Native execution is disabled. Read-only discovery, server assignment, evidence and configured expert questions remain available.";
+      "Live inventory and target-bound upgrade runs. Select a run and execute its stages; disruptive stages require approval." :
+      "Native execution is disabled in controller configuration. Inventory, run creation and evidence remain available; enable FACTORY_EXECUTION_ENABLED to execute stages.";
     await loadRuns();
     renderRun();
   } catch (error) { document.getElementById("controller-notice").textContent = error.message; }

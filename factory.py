@@ -267,6 +267,7 @@ class Azure:
             machines[machine["id"].lower()] = {
                 "id": machine["id"], "name": machine["name"], "status": props.get("status"),
                 "subscriptionId": machine.get("subscriptionId"), "resourceGroup": machine.get("resourceGroup"),
+                "locationData": props.get("locationData"),
                 "os": props.get("osName"), "osVersion": props.get("osVersion"),
                 "agentVersion": props.get("agentVersion")}
         instances, services = [], []
@@ -280,6 +281,7 @@ class Azure:
                 "subscriptionId": item.get("subscriptionId"), "resourceGroup": item.get("resourceGroup"),
                 "host": host["name"] if host else None,
                 "hostStatus": host["status"] if host else None,
+                "locationData": host["locationData"] if host else None,
                 "os": host["os"] if host else None,
                 "instanceName": props.get("instanceName"), "serviceType": props.get("serviceType"),
                 "version": props.get("version"), "reportedVersion": props.get("currentVersion"),

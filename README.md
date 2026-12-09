@@ -87,7 +87,16 @@ See the [Resource Graph scope and pagination contract](https://learn.microsoft.c
 
 ## Assign servers without enabling execution
 
-Choose **Assign servers**, select discovered Engine rows and create a record.
+Choose **New upgrade run**, select discovered Engine rows and create a record.
+Alternatively, in the Discover inventory, combine text search with **SQL version**
+and **Physical location** filters, select individual instances or all shown
+eligible instances, then choose **New upgrade run for selected instances**.
+Selections persist across filter changes; the count explicitly includes hidden
+selections. Use **Clear selection** to start over. Review the preselected instances
+in the new-run dialog before creating the record (1 to 400 Engine instances).
+Physical location comes from the Arc machine's `locationData` (name, city,
+district, country/region), not the Azure resource region or resource group.
+Missing metadata is shown as **Not reported**.
 The server refreshes inventory and re-resolves all full IDs before saving.
 Unresolved machines/instances, stale selections and incomplete pagination are
 rejected. Equal host/instance names in different subscriptions remain distinct.
