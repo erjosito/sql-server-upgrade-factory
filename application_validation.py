@@ -221,7 +221,7 @@ class ApplicationTests:
     def _guard(run):
         if (run.get("archived") or run.get("readOnly") or "previewSnapshot" in run or run.get("recovery")
                 or run.get("stages", {}).get("signoff", {}).get("status") == "passed"
-                or run.get("kind") not in ("instance-upgrade-v1", "assessment-planning-v1")):
+                or run.get("kind") not in ("instance-upgrade-v1", "target-instance-upgrade-v1", "assessment-planning-v1")):
             raise GateError("Historical, imported or unsupported runs cannot append application test records.")
         targets = run.get("targets")
         if (not isinstance(targets, list) or len(targets) != 1

@@ -191,6 +191,24 @@ class RegressionApiTests(unittest.TestCase):
         self.assertEqual(len(self.service.get(self.run["id"])["evaluations"]), 1)
         self.assertEqual(self.azure.mock_calls, [])
 
+    def test_selected_target_run_can_append_and_export_regression_evidence(self):
+        self.run["kind"] = "target-instance-upgrade-v1"
+        self.run["targets"][0].update(
+            resourceId="/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/example-arc/"
+                       "providers/Microsoft.AzureArcData/sqlServerInstances/example-source",
+            serverResourceId="/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/example-arc/"
+                             "providers/Microsoft.HybridCompute/machines/example-source")
+        self.store.save(self.run)
+        self.assertEqual(self.add_policy().status_code, 201)
+        response = self.evaluate()
+        self.assertEqual(response.status_code, 201)
+        latest = response.json["latestEvaluation"]
+        report = self.client.get(self.url + f"/evaluations/{latest['id']}/download", auth=self.auth)
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.json["status"], "regressed")
+        self.assertEqual(self.store.get(self.run["id"])["kind"], "target-instance-upgrade-v1")
+        self.assertEqual(self.azure.mock_calls, [])
+
     def test_policy_versions_and_evidence_changes_are_stale_not_overwritten(self):
         self.add_policy()
         latest = self.evaluate().json["latestEvaluation"]

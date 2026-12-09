@@ -262,6 +262,26 @@ class ApplicationWorkflowTests(unittest.TestCase):
         with self.assertRaises(GateError):
             self.service.require_current_validation(self.run)
 
+    def test_selected_target_run_can_approve_validate_and_retain_application_evidence(self):
+        self.run["kind"] = "target-instance-upgrade-v1"
+        self.run["targets"][0].update(
+            resourceId="/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/example-arc/"
+                       "providers/Microsoft.AzureArcData/sqlServerInstances/example-source",
+            serverResourceId="/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/example-arc/"
+                             "providers/Microsoft.HybridCompute/machines/example-source")
+        self.store.save(self.run)
+        proposal = self.propose()
+        approval = self.approve(proposal)
+        with patch("application_validation.requests.Session", return_value=LocalSession(FixtureOrders())):
+            result = self.service.validate(self.run["id"])
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["approvalDigest"], digest(approval))
+        self.run["stages"]["validate"]["details"]["applicationTests"] = result
+        self.store.save(self.run)
+        self.service.require_current_validation(self.run)
+        self.assertTrue(self.service.get(self.run["id"])["signoffAllowed"])
+        self.azure.guest.assert_not_called()
+
     def test_revocation_and_source_or_endpoint_changes_block_without_http(self):
         proposal = self.propose()
         self.approve(proposal)

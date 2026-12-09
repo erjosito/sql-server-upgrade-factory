@@ -50,7 +50,7 @@ def package(destination, root=ROOT, require_expert=False):
     files = [root / name for name in RUNTIME_FILES]
     files += [root / "scripts" / name for name in GUEST_FILES]
     files += [root / name for name in EXAMPLE_FILES]
-    for folder, suffix in (("templates", ".html"), ("static", ".js"), ("static", ".css"),
+    for folder, suffix in (("templates", ".html"), ("static", ".js"), ("static", ".css"), ("static", ".svg"),
                            ("knowledge", ".md")):
         files += sorted(p for p in (root / folder).glob("*" + suffix) if not p.name.endswith(".test.js"))
     files += [root / "agents" / "sql-upgrade-expert.md",

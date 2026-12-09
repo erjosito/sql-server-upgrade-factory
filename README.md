@@ -27,9 +27,11 @@ drivers require separate compatibility and recovery assessment. Reported
 inventory and preserved metadata are not feature-support tests. The executor's
 checks do not constitute a complete topology/support assessment.
 
-This customer template has not been live-deployed or end-to-end upgrade-tested
-in a customer environment. Offline tests do not establish native Setup success,
-restore success, expert availability or operational readiness.
+The public template has been deployed to an existing maintainer lab, where
+discovery, advisory inference and an operator-approved cold snapshot reset were
+verified. This is not independent customer qualification or a completed
+end-to-end SQL Server 2022 CU28 rehearsal. Offline tests do not establish native
+Setup success, customer backup-restore success or production operational readiness.
 
 ## Local read-only setup
 

@@ -163,7 +163,7 @@ class Regression:
     def _reason(run):
         if run.get("archived") or run.get("readOnly") or "previewSnapshot" in run or run.get("recovery"):
             return "Archived, imported, read-only or reset records cannot append regression records."
-        if run.get("kind") not in ("instance-upgrade-v1", "assessment-planning-v1"):
+        if run.get("kind") not in ("instance-upgrade-v1", "target-instance-upgrade-v1", "assessment-planning-v1"):
             return "This run kind does not support regression records."
         return None
 
