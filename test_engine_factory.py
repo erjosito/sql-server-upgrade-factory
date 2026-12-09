@@ -320,6 +320,28 @@ class EngineTests(unittest.TestCase):
                 azure.recover(self.run)
         arm.assert_not_called()
 
+    def test_recovery_preserves_the_immutable_os_disk_creation_option(self):
+        azure = Azure()
+        vm, machine = self.lab.owned()
+        vm["properties"]["storageProfile"]["osDisk"]["createOption"] = "FromImage"
+        self.run["checkpoint"] = {"state": "ready", "originalDisk": "/disk/source",
+                                  "snapshot": "/snapshot/owned", "hyperVGeneration": "V1"}
+        snapshot = {"id": "/snapshot/owned",
+                    "tags": {"factoryOwner": "test-owner", "runId": self.run["id"]}}
+        with patch("engine_factory.OWNER", "test-owner"), \
+                patch.object(azure, "owned", return_value=(vm, machine)), \
+                patch.object(azure, "arm", side_effect=[{"value": []}, snapshot, {}]), \
+                patch.object(azure, "disk_wait", return_value={"id": "/disk/restored"}), \
+                patch.object(azure, "compute_action") as compute, \
+                patch.object(azure, "wait_power"), \
+                patch.object(azure, "guest", return_value={"major": 15}):
+            result = azure.recover(self.run)
+        update = next(call.args[1] for call in compute.call_args_list if call.args[0] == "update")
+        disk = update["properties"]["storageProfile"]["osDisk"]
+        self.assertNotIn("createOption", disk)
+        self.assertEqual(disk["managedDisk"]["id"], "/disk/restored")
+        self.assertEqual(result["restoredDisk"], "/disk/restored")
+
     def test_compute_poll_timeout_identifies_action_and_last_operation_status(self):
         azure = Azure()
         azure.credential = Mock()

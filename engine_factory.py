@@ -392,7 +392,7 @@ class Azure(BaseAzure):
         self.compute_action("deallocate")
         self.wait_power("deallocated")
         self.compute_action("update", {"properties": {"storageProfile": {"osDisk": {
-            "name": name, "createOption": "Attach", "osType": "Windows", "deleteOption": "Detach",
+            "name": name, "osType": "Windows", "deleteOption": "Detach",
             "managedDisk": {"id": restored["id"]}}}}})
         self.compute_action("start")
         self.wait_power("running")
