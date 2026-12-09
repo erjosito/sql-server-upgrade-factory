@@ -72,6 +72,9 @@ class AssessmentIntakeTests(unittest.TestCase):
         self.assertTrue(dto["validation"]["formatRecognized"])
         self.assertTrue(dto["validation"]["report"]["emptyCompatibilityResult"])
         self.assertFalse(dto["validation"]["scopeValidated"])
+        self.assertEqual(dto["validation"]["report"]["provenance"]["originalSha256"],
+                         hashlib.sha256(content).hexdigest())
+        self.assertEqual(dto["validation"]["report"]["coverage"]["completedDatabases"], ["ActualDb"])
         with self.store.connect() as db:
             before = tuple(db.execute("SELECT metadata,original FROM upgrade_assessment_uploads WHERE id=?",
                                       (dto["id"],)).fetchone())
@@ -384,7 +387,59 @@ class SSMSObservedReportTests(unittest.TestCase):
                 self.assertEqual(result["compatibilityStatus"], "Not assessed")
                 if change == "recommendations":
                     self.assertEqual(result["report"]["reportedRecommendationCount"], 1)
+                    self.assertEqual(result["report"]["coverage"]["recommendationDetails"], "not-inspected")
                     self.assertNotIn("<script>", json.dumps(result))
+
+    def test_coverage_separates_declared_missing_partial_failed_and_outside_rows(self):
+        self.metadata["operatorDeclaredScope"]["databases"] = ["actualdb", "MissingDb"]
+        row = self.report["Databases"][0]
+        self.report["Databases"].extend([
+            dict(row, Name="PartialDb", Status="Partial"),
+            dict(row, Name="FailedDb", Status="Failed"),
+        ])
+        before = json.dumps([self.report, self.metadata])
+        result = self.view()
+        self.assertTrue(result["formatRecognized"])
+        coverage = result["report"]["coverage"]
+        self.assertEqual(coverage["operatorDeclaredDatabases"], ["actualdb", "MissingDb"])
+        self.assertEqual(coverage["completedDatabases"], ["ActualDb"])
+        self.assertEqual(coverage["partialDatabases"], ["PartialDb"])
+        self.assertEqual(coverage["failedDatabases"], ["FailedDb"])
+        self.assertEqual(coverage["declaredNotReported"], ["MissingDb"])
+        self.assertEqual(coverage["reportedNotDeclared"], ["PartialDb", "FailedDb"])
+        self.assertIsNone(coverage["skippedDatabases"])
+        self.assertEqual(coverage["workloadCoverage"], "unknown")
+        self.assertEqual(coverage["recommendationDetails"], "no-items-reported")
+        self.assertFalse(result["report"]["emptyCompatibilityResult"])
+        self.assertFalse(result["scopeValidated"])
+        self.assertTrue(any("Missing rows do not prove" in issue for issue in result["issues"]))
+        self.assertEqual(json.dumps([self.report, self.metadata]), before)
+
+    def test_empty_declaration_does_not_infer_selection_from_reported_rows(self):
+        self.metadata["operatorDeclaredScope"]["databases"] = []
+        result = self.view()
+        coverage = result["report"]["coverage"]
+        self.assertEqual(coverage["operatorDeclaredDatabases"], [])
+        self.assertEqual(coverage["reportedNotDeclared"], ["ActualDb"])
+        self.assertEqual(coverage["declaredNotReported"], [])
+        self.assertIsNone(coverage["skippedDatabases"])
+        self.assertEqual(coverage["workloadCoverage"], "unknown")
+        self.assertFalse(result["scopeValidated"])
+
+    def test_provenance_is_bound_to_original_not_declared_or_invented_tool_version(self):
+        self.metadata["toolVersion"] = "operator-supplied-version"
+        result = self.view()
+        original = json.dumps(self.report).encode()
+        provenance = result["report"]["provenance"]
+        self.assertEqual(provenance["originalSha256"], hashlib.sha256(original).hexdigest())
+        self.assertIsNone(provenance["toolVersion"])
+        self.assertIn("DmaVersion is empty", provenance["toolVersionReason"])
+        self.assertFalse(result["scopeValidated"])
+        self.assertEqual(result["compatibilityStatus"], "Not assessed")
+        self.report["DmaVersion"] = {"Version": "uninspected"}
+        unknown = self.view()
+        self.assertFalse(unknown["formatRecognized"])
+        self.assertIsNone(unknown["report"], "Unknown shapes must not acquire derived coverage or provenance")
 
     def test_mismatched_host_build_target_and_database_scope_remain_separate(self):
         self.report["Databases"][0].update(ServerName="other-host", ServerVersion="15.0.4000.1")
