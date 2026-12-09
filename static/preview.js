@@ -1617,6 +1617,11 @@ function renderRun() {
       appendConnectivityControls(evidence);
     }
     if (["plan", "prepare", "validate"].includes(selectedStage)) {
+      if (typeof window.FactoryRegression?.render === "function") {
+        window.FactoryRegression.render(evidence, currentRun, {api, onSaved: async runId => {
+          if (currentRun?.id === runId) await refreshRun();
+        }});
+      }
       if (typeof window.FactoryTelemetryEvidence?.render === "function") {
         const telemetry = element("section", "", "telemetry-evidence");
         evidence.append(telemetry);
