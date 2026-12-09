@@ -539,8 +539,10 @@ class FactoryTests(unittest.TestCase):
         inventory = [
             {"id": "/sql/engine", "name": "sql-host", "properties": {**common, "serviceType": "Engine"}},
             {"id": "/sql/ssas", "name": "sql-host-ssas", "properties": {**common, "serviceType": "SSAS"}}]
-        machines = {"data": [{"id": machine_id, "name": "sql-host",
-                               "properties": {"status": "Connected", "osName": "Windows"}}]}
+        location = {"name": "DC-1", "city": "Madrid", "district": "Madrid", "countryOrRegion": "ES"}
+        machines = {"data": [{"id": machine_id, "name": "sql-host", "location": "westeurope",
+                               "properties": {"status": "Connected", "osName": "Windows",
+                                              "locationData": location}}]}
         with patch.object(Azure, "inventory", return_value=inventory), patch.object(Azure, "arm", return_value=machines):
             result = Azure().discover()
         self.assertEqual(len(result["instances"]), 1)
@@ -551,6 +553,12 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(engine["reportedVersion"], "13.0.5026.0")
         self.assertEqual(engine["reportedPatch"], "13.2.5893.48")
         self.assertEqual(engine["inventoryUploadedAt"], common["lastInventoryUploadTime"])
+        self.assertEqual(engine["locationData"], location)
+        self.assertEqual(result["machines"][0]["locationData"], location)
+        self.assertEqual(result["services"][0]["locationData"], location)
+        machines["data"][0]["properties"].pop("locationData")
+        with patch.object(Azure, "inventory", return_value=inventory), patch.object(Azure, "arm", return_value=machines):
+            self.assertIsNone(Azure().discover()["instances"][0]["locationData"])
 
     def test_discovery_rejects_partial_inventory(self):
         with patch.object(Azure, "arm", return_value={"resultTruncated": "true", "data": []}):

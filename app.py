@@ -22,7 +22,8 @@ from query_comparison import compare_query_store
 from connectivity import register_connectivity
 from diagnostics import register_diagnostics
 from configuration import Configuration, flag
-from planning import PLANNING_KIND, create_planning_record
+from planning import PLANNING_KIND
+from targets import TARGET_KIND
 from discovery import discovery_scope
 from component_coverage import register_components, validation_resolved
 
@@ -199,9 +200,10 @@ def create_app(store=None, azure=None):
         body = request.get_json() if request.get_data() else {}
         if isinstance(body, dict) and "resourceIds" in body:
             if set(body) - {"resourceIds", "targetBuild"} or body.get("targetBuild", TARGET_BUILD) != TARGET_BUILD:
-                raise GateError("Supply selected resourceIds and the configured planning targetBuild only.")
-            return jsonify(create_planning_record(store, factory.azure.discover(),
-                                                   body["resourceIds"], TARGET_BUILD)), 201
+                raise GateError("Supply selected resourceIds and the configured targetBuild only.")
+            created = store.create_targets(factory.azure.discover(), body["resourceIds"], TARGET_BUILD)
+            return jsonify(created[0] if len(created) == 1 else {
+                "kind": "instance-upgrade-batch-v1", "id": created[0]["id"], "runs": created}), 201
         if not isinstance(body, dict) or set(body) - {"targets", "targetBuild"}:
             raise GateError("Supply only optional targets and targetBuild in a JSON object.")
         if ("targets" in body and body["targets"] != [{"server": SOURCE, "instance": "MSSQLSERVER"}]) or (
@@ -222,16 +224,17 @@ def create_app(store=None, azure=None):
     @app.get("/api/runs/<run_id>/plan-options")
     def plan_options(run_id):
         recorded = store.get(run_id)
-        native_eligible = recorded.get("kind") == KIND and recorded.get("source") == SOURCE
+        native_eligible = recorded.get("kind") == TARGET_KIND or (
+            recorded.get("kind") == KIND and recorded.get("source") == SOURCE)
         assessment = recorded.get("stages", {}).get("assess", {})
         custom = assessment.get("status", "missing") if assessment.get("checks") else "missing"
         eligibility = {"customAssessment": custom, "nativeSetupRules": "unknown",
                        "ssmsUpgradeAssessment": "unknown", "targetSpecificAssessment":
                        "recorded-configured-target" if assessment.get("checks") and recorded.get("targetBuild") == TARGET_BUILD else "required"}
         candidates = [{
-            "id": "sql2022-developer-pinned", "label": "SQL Server 2022 Developer (configured pilot)",
+            "id": "sql2022-developer-pinned", "label": "SQL Server 2022 Developer (pinned build)",
             "targetBuild": TARGET_BUILD, "executionAvailable": native_eligible, "eligibility": eligibility,
-            "requirements": ["Execution capability is restricted to the configured dedicated pilot.",
+            "requirements": ["Execution supports an assigned standalone SQL 2019 Developer default instance, or the configured lab pilot.",
                              "Custom Assess results apply only to the recorded configured target.",
                              "Native Setup rules and complete upgrade assessment remain unverified.",
                              "Recovery, prerequisites, explicit approval and all execution gates still apply."],
@@ -330,6 +333,10 @@ def create_app(store=None, azure=None):
             raise GateError("Imported preview snapshots cannot execute actions.")
         job = factory.submit(run_id, action, body.get("approved", False), body.get("stage"))
         return jsonify(job=job), 202
+
+    @app.post("/api/runs/<run_id>/recovery-readiness")
+    def recovery_readiness(run_id):
+        return jsonify(store.approve_recovery(run_id, request.get_json()))
 
     @app.get("/api/runs/<run_id>/evidence")
     def evidence(run_id):

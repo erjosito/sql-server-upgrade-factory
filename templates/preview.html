@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ session.csrf }}">
   <title>SQL Server upgrade factory</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/preview.css">
   <link rel="stylesheet" href="/static/telemetry-evidence.css">
   <script src="/static/telemetry-evidence.js" defer></script>
@@ -15,10 +16,10 @@
   <header><span class="brand">SQL / UPGRADE FACTORY</span><span class="header-note">Evidence-backed planning</span><span class="preview-tag">Technical preview</span></header>
   <main>
     <div class="preview-notice" id="controller-notice"><b>Live inventory.</b> Loading controller status.</div>
-    <section class="heading"><div><p class="eyebrow">APPROVAL-GATED UPGRADE PIPELINE</p><h1>SQL Server upgrade factory</h1><p class="subtitle">Discover, assess, upgrade and validate SQL Server instances.</p></div><div class="scope-label">DEMONSTRATION SCOPE<br><strong>Configured demo instance</strong></div></section>
+    <section class="heading"><div><p class="eyebrow">APPROVAL-GATED UPGRADE PIPELINE</p><h1>SQL Server upgrade factory</h1><p class="subtitle">Discover, assess, upgrade and validate SQL Server instances.</p></div><div class="scope-label">EXECUTION SCOPE<br><strong>Selected Arc SQL instances</strong></div></section>
     <section class="run-bar" aria-label="Upgrade run controls">
       <label for="run-select">UPGRADE RUN</label><select id="run-select"><option value="">Select a recorded run</option></select>
-      <button id="new-run" disabled>Assign servers</button>
+      <button id="new-run" disabled>New upgrade run</button>
       <button id="rename-run" disabled>Rename run</button>
       <button id="delete-draft" hidden>Delete empty draft</button><button id="archive-run" disabled>Archive run</button>
       <label class="archive-filter"><input id="show-archived" type="checkbox"> Show archived</label>
@@ -56,7 +57,7 @@
         <div id="stage-evidence"></div>
         <div class="stage-tooling"><span class="small-label">TOOLS FOR THIS STEP</span><div id="stage-tools" class="tool-chips"></div><p>Click a tool for its role, outputs and integration status.</p></div>
         <div class="execution-box"><div><b id="execution-title">Collect evidence before approval</b><p id="execution-copy"></p></div><button disabled id="execution-button">Select an upgrade run</button></div>
-        <details class="scope-details"><summary>Demonstration scope and acceptance</summary><p>An in-place Database Engine upgrade with before/after instance evidence and recorded pre-upgrade backups. Manual database recovery is not implemented or tested by this prototype. Application, performance and SQL component acceptance have their own evidence and sign-off requirements.</p></details>
+        <details class="scope-details"><summary>Supported upgrade scope and acceptance</summary><p>In-place SQL Server 2019 Developer default-instance upgrades to the configured SQL Server 2022 build, with before/after instance evidence and recorded pre-upgrade backups. Manual database recovery is not implemented or tested by this prototype. Application, performance and SQL component acceptance have their own evidence and sign-off requirements.</p></details>
       </article>
       <aside class="expert-panel">
         <div class="expert-heading"><div class="expert-icon">SQL</div><div><h2>SQL Upgrade expert</h2><span>Grounded Foundry prompt agent</span></div><span class="read-only">READ ONLY</span></div>
@@ -81,7 +82,7 @@
     </section>
     <section class="wave-plans panel" aria-labelledby="wave-plans-title">
       <div class="panel-heading"><h2 id="wave-plans-title">Rollout wave planning</h2><button id="plan-waves" class="knowledge-button" type="button">Plan rollout waves</button></div>
-      <p class="description"><b>Planning only. Wave execution is not implemented.</b> Organize actual Arc engine instances into ordered named waves. Execution runs remain limited to the configured demo server.</p>
+      <p class="description"><b>Planning only. Wave execution is not implemented.</b> Organize actual Arc engine instances into ordered named waves. Create independent executable upgrade runs from the inventory.</p>
       <p id="wave-plans-status" class="inventory-caption" role="status">Loading saved plans...</p>
       <div id="wave-plan-list"></div>
     </section>
@@ -108,13 +109,13 @@
   </dialog>
   <dialog id="new-run-dialog" aria-labelledby="new-run-title">
     <form method="dialog"><button class="close-dialog" aria-label="Close new run choices">Close</button></form>
-    <p class="eyebrow">ASSESSMENT / PLANNING</p><h2 id="new-run-title">Assign discovered SQL instances</h2>
-    <p class="description">Select actual Engine resource IDs for an immutable read-only assessment/planning record. Discovery is recorded, not guest verified. No SQL, Setup or guest command executes. Server selection does not authorize execution.</p>
+    <p class="eyebrow">TARGET-BOUND EXECUTION</p><h2 id="new-run-title">New upgrade run</h2>
+    <p class="description">Create an independent upgrade run for each selected Engine. Discovery is recorded, not guest verified. Creating runs does not start SQL, Setup or guest commands: execute each run's stages explicitly. The current native upgrade path supports standalone Windows SQL Server 2019 Developer default instances (MSSQLSERVER) to the configured SQL Server 2022 build; assessment verifies prerequisites before upgrade.</p>
     <p class="inventory-caption">Configured target build: <b id="new-run-target-build"></b></p>
     <form id="new-run-form">
       <fieldset id="new-run-targets"><legend>Arc Database Engine instances</legend></fieldset>
       <p id="new-run-status" class="inventory-caption" role="status"></p>
-      <button id="create-run" class="knowledge-button" type="submit" disabled>Create draft run (no execution)</button>
+      <button id="create-run" class="knowledge-button" type="submit" disabled>Create upgrade runs</button>
     </form>
   </dialog>
   <dialog id="tool-dialog" aria-labelledby="tool-title">

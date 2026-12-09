@@ -49,9 +49,17 @@ def post_upgrade_start(run):
     observed = upgrade.get("details", {}).get("observed", {})
     started, finished = _time(upgrade.get("started")), _time(upgrade.get("finished"))
     targets = run.get("targets")
-    if (run.get("kind") != "instance-upgrade-v1" or run.get("source") != SOURCE
+    selected = run.get("kind") == "target-instance-upgrade-v1"
+    if selected:
+        from targets import assignment
+        from factory import GateError
+        try:
+            assignment(run)
+        except GateError:
+            return None
+    if ((not selected and (run.get("kind") != "instance-upgrade-v1" or run.get("source") != SOURCE))
             or run.get("recovery") or "previewSnapshot" in run
-            or not isinstance(targets, list) or targets != [{"server": SOURCE, "instance": "MSSQLSERVER"}]
+            or not isinstance(targets, list) or (not selected and targets != [{"server": SOURCE, "instance": "MSSQLSERVER"}])
             or upgrade.get("status") != "passed" or not started or not finished or finished <= started
             or not run.get("targetBuild") or observed.get("version") != run["targetBuild"]):
         return None

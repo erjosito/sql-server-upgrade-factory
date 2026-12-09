@@ -5,10 +5,20 @@ $ProgressPreference = 'SilentlyContinue'
 $operation = '__OPERATION__'
 $runId = '__RUN_ID__'
 $root = 'C:\ProgramData\SqlUpgradeFactory'
+$selectedTarget = '__SELECTED_TARGET__' -eq 'true'
+$target = @{resourceId='__ENGINE_RESOURCE_ID__';serverResourceId='__MACHINE_RESOURCE_ID__';server='__SOURCE_HOST__';instance='MSSQLSERVER'}
+if ($selectedTarget) {
+    $metadata = Invoke-RestMethod -Uri 'http://localhost:40342/metadata/instance?api-version=2020-06-01' -Headers @{Metadata='true'} -TimeoutSec 30
+    if ($metadata.compute.resourceId -ne $target.serverResourceId -or $env:COMPUTERNAME -ne $target.server) {
+        throw 'Selected Arc machine identity does not match local guest metadata and Windows host.'
+    }
+    $null = New-Item -ItemType Directory -Path $root -Force
+} else {
 $owner = Get-Content -LiteralPath (Join-Path $root 'owned-lab.json') -Raw | ConvertFrom-Json
 if ($env:COMPUTERNAME -ne '__SOURCE_HOST__' -or $owner.machine -ne '__SOURCE_HOST__' -or
     $owner.factoryOwner -ne '__OWNER_ID__') {
     throw 'Only the disposable prototype-owned instance may be changed.'
+}
 }
 $connection = New-Object System.Data.SqlClient.SqlConnection 'Server=np:\\.\pipe\sql\query;Database=master;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=30'
 function Query([string]$sql) {
@@ -36,7 +46,11 @@ function Records([string]$sql) {
 # __TELEMETRY_EVIDENCE__
 # __COMPONENT_EVIDENCE__
 function Version {
-    (Query "SELECT CONVERT(varchar(40),SERVERPROPERTY('ProductVersion')) version, CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) major, CONVERT(varchar(100),SERVERPROPERTY('Edition')) edition, CONVERT(varchar(100),SERVERPROPERTY('Collation')) collation, CONVERT(varchar(100),SERVERPROPERTY('ServerName')) serverName, IS_SRVROLEMEMBER('sysadmin') sysadmin, CONVERT(int,SERVERPROPERTY('IsClustered')) [clustered], CONVERT(int,SERVERPROPERTY('IsHadrEnabled')) hadr").Rows[0]
+    $identity = (Query "SELECT CONVERT(varchar(40),SERVERPROPERTY('ProductVersion')) version, CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) major, CONVERT(varchar(100),SERVERPROPERTY('Edition')) edition, CONVERT(varchar(100),SERVERPROPERTY('Collation')) collation, CONVERT(varchar(100),SERVERPROPERTY('ServerName')) serverName, IS_SRVROLEMEMBER('sysadmin') sysadmin, CONVERT(int,SERVERPROPERTY('IsClustered')) [clustered], CONVERT(int,SERVERPROPERTY('IsHadrEnabled')) hadr, CONVERT(nvarchar(128),SERVERPROPERTY('MachineName')) machineName, COALESCE(CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')),N'MSSQLSERVER') instanceName").Rows[0]
+    if ($selectedTarget -and ($identity.machineName -ne $target.server -or $identity.instanceName -ne $target.instance)) {
+        throw 'Connected SQL Engine does not match the selected host and instance.'
+    }
+    return $identity
 }
 function Baseline {
     $v = Version
@@ -52,8 +66,8 @@ function Baseline {
         credentials=(Records 'SELECT name,credential_identity FROM sys.credentials ORDER BY name')
         endpoints=(Records 'SELECT name,type_desc,protocol_desc,state_desc FROM sys.endpoints ORDER BY name')
         encryption=(Records 'SELECT DB_NAME(database_id) databaseName,encryption_state,key_algorithm,key_length FROM sys.dm_database_encryption_keys ORDER BY database_id')
-        fixture=(Records 'SELECT COUNT(*) orders,CONVERT(int,SUM(Amount)) total,CONVERT(varchar(64),HASHBYTES(''SHA2_256'',(SELECT OrderId,Amount FROM FactoryUpgradeDemo.dbo.Orders ORDER BY OrderId FOR JSON PATH)),2) sha256 FROM FactoryUpgradeDemo.dbo.Orders')
-        queryStore=(Records 'SELECT actual_state_desc,desired_state_desc FROM FactoryUpgradeDemo.sys.database_query_store_options')
+        fixture=$(if ($selectedTarget) { @() } else { Records 'SELECT COUNT(*) orders,CONVERT(int,SUM(Amount)) total,CONVERT(varchar(64),HASHBYTES(''SHA2_256'',(SELECT OrderId,Amount FROM FactoryUpgradeDemo.dbo.Orders ORDER BY OrderId FOR JSON PATH)),2) sha256 FROM FactoryUpgradeDemo.dbo.Orders' })
+        queryStore=$(if ($selectedTarget) { @() } else { Records 'SELECT actual_state_desc,desired_state_desc FROM FactoryUpgradeDemo.sys.database_query_store_options' })
     }
 }
 function SignedMicrosoft([string]$path) {
@@ -99,6 +113,16 @@ function MediaSetup {
     return $images[0].FullName
 }
 function Integrity {
+    if ($selectedTarget) {
+        $databases = Records "SELECT name,state_desc FROM sys.databases WHERE name<>'tempdb'"
+        foreach ($database in $databases) {
+            if ($database.state_desc -ne 'ONLINE') { throw 'All persistent databases must be ONLINE for complete backup/integrity coverage.' }
+            $quoted = $database.name.Replace(']',']]')
+            $issues = Records "DBCC CHECKDB ([$quoted]) WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS"
+            if ($issues.Count) { throw "DBCC CHECKDB reported integrity errors in $($database.name)." }
+        }
+        return $true
+    }
     $issues = Records 'DBCC CHECKDB ([FactoryUpgradeDemo]) WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS'
     if ($issues.Count) { throw 'DBCC CHECKDB reported integrity errors.' }
     return $true
@@ -140,6 +164,7 @@ try {
             if ($v.major -ne 15) { throw 'A baseline must be captured on SQL Server 2019.' }
             $preUpgradeCallers = CallerEvidence
             $preUpgradeQueryStore = QueryStoreEvidence
+            if (-not $selectedTarget) {
             $null = Query @'
 IF DB_ID(N'FactoryUpgradeDemo') IS NOT NULL AND OBJECT_ID(N'FactoryUpgradeDemo.dbo.FactoryOwnership') IS NULL
     THROW 51000,'Existing database is not an owned factory fixture',1;
@@ -175,6 +200,7 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
 '@
             Set-Service SQLSERVERAGENT -StartupType Automatic
             Start-Service SQLSERVERAGENT
+            }
             $result = Baseline
             $result.componentInventory = ComponentInventory
             $result.callerSnapshot = $preUpgradeCallers
@@ -182,7 +208,9 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
             $result.integrityOk = Integrity
             $backup = Join-Path $root "Backups\$runId"
             $null = New-Item -ItemType Directory -Path $backup -Force
-            & icacls.exe $backup /grant 'NT SERVICE\MSSQLSERVER:(OI)(CI)M' | Out-Null
+            $serviceAccount = (Get-CimInstance Win32_Service -Filter "Name='MSSQLSERVER'").StartName
+            if (-not $serviceAccount) { throw 'The SQL service account could not be resolved.' }
+            & icacls.exe $backup /grant "${serviceAccount}:(OI)(CI)M" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Cannot grant the SQL service access to its dedicated backup directory.' }
             $verified = @()
             foreach ($db in (Records "SELECT database_id,name FROM sys.databases WHERE name<>'tempdb' AND state_desc='ONLINE' ORDER BY database_id")) {
@@ -218,6 +246,7 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
             } finally { Dismount-DiskImage -ImagePath $iso }
         }
         'quiesce' {
+            if ($selectedTarget) { throw 'Disposable checkpoint quiesce is unavailable for selected targets.' }
             if ($v.major -ne 15) { throw 'Checkpoint source must be SQL Server 2019.' }
             $connection.Close()
             Stop-Service SQLSERVERAGENT -Force
@@ -248,8 +277,8 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
                     (Get-Service SQLSERVERAGENT).Status -eq 'Running')}
         }
         'upgrade' {
-            if ($v.major -ne 15 -or $v.clustered -eq 1 -or $v.hadr -eq 1) {
-                throw 'Only the standalone SQL Server 2019 lab instance can be upgraded.'
+            if ($v.major -ne 15 -or $v.edition -notmatch 'Developer' -or $v.clustered -eq 1 -or $v.hadr -eq 1) {
+                throw 'Only a standalone SQL Server 2019 Developer instance can be upgraded.'
             }
             $connection.Close()
             $iso = MediaSetup
@@ -302,11 +331,17 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
             $result.queryStoreEvidence = $postQueryStore
             $result.componentInventory = ComponentInventory
             $result.integrityOk = Integrity
-            $null = Query 'BEGIN TRAN; UPDATE FactoryUpgradeDemo.dbo.Orders SET Amount=Amount+1 WHERE OrderId=1; IF @@ROWCOUNT<>1 THROW 51000,''Smoke transaction failed'',1; ROLLBACK;'
+            if ($selectedTarget) {
+                $null = Query 'BEGIN TRAN; SELECT COUNT(*) FROM sys.databases; ROLLBACK;'
+                $result.smokeScope = 'Local metadata transaction only; application writes and business transactions require separate owner tests.'
+            } else {
+                $null = Query 'BEGIN TRAN; UPDATE FactoryUpgradeDemo.dbo.Orders SET Amount=Amount+1 WHERE OrderId=1; IF @@ROWCOUNT<>1 THROW 51000,''Smoke transaction failed'',1; ROLLBACK;'
+            }
             $result.smokeOk = $true
         }
         default { throw 'Unknown instance operation.' }
     }
+    if ($selectedTarget) { $result.target = $target; $result.runId = $runId }
     $json = $result | ConvertTo-Json -Depth 15 -Compress
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
     $sha = [Security.Cryptography.SHA256]::Create()

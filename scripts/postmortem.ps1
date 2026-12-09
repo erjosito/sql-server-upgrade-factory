@@ -3,10 +3,19 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $runId = '__RUN_ID__'
+$selectedTarget = '__SELECTED_TARGET__' -eq 'true'
+$target = @{resourceId='__ENGINE_RESOURCE_ID__';serverResourceId='__MACHINE_RESOURCE_ID__';server='__SOURCE_HOST__';instance='MSSQLSERVER'}
+if ($selectedTarget) {
+    $metadata = Invoke-RestMethod -Uri 'http://localhost:40342/metadata/instance?api-version=2020-06-01' -Headers @{Metadata='true'} -TimeoutSec 30
+    if ($metadata.compute.resourceId -ne $target.serverResourceId -or $env:COMPUTERNAME -ne $target.server) {
+        throw 'Selected Arc machine identity does not match local guest metadata and Windows host.'
+    }
+} else {
 $owner = Get-Content -LiteralPath 'C:\ProgramData\SqlUpgradeFactory\owned-lab.json' -Raw | ConvertFrom-Json
 if ($env:COMPUTERNAME -ne '__SOURCE_HOST__' -or $owner.machine -ne '__SOURCE_HOST__' -or
     $owner.factoryOwner -ne '__OWNER_ID__') {
     throw 'Postmortem is restricted to the disposable owned pilot.'
+}
 }
 $destination = [Uri]$EvidenceUri
 if ($destination.Scheme -ne 'https' -or $destination.Host -ne '__STORAGE_ACCOUNT__.blob.core.windows.net' -or
@@ -169,6 +178,7 @@ $result = @{
     captureStatus=$(if ($collectionErrors.Count -gt 0) {'partial'} else {'complete'})
     logContentUtf8Bytes=$script:logBytes;logContentLimitBytes=131072;budgetTruncated=$script:budgetTruncated
 }
+if ($selectedTarget) { $result.target = $target }
 $bytes = [Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 15 -Compress))
 $sha = [Security.Cryptography.SHA256]::Create()
 try { $digest = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() }

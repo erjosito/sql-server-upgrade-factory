@@ -11,9 +11,9 @@ import requests
 from app import create_app
 from configuration import Configuration, ConfigurationError
 from discovery import discovery_scope, resource_pages
-from engine_factory import GateError, Store
+from engine_factory import GateError, Store, TARGET_BUILD
 from factory import Azure
-from planning import PLANNING_KIND
+from planning import PLANNING_KIND, create_planning_record
 
 SUB = "11111111-1111-4111-8111-111111111111"
 OTHER_SUB = "33333333-3333-4333-8333-333333333333"
@@ -109,8 +109,14 @@ class PlanningAssignmentTests(unittest.TestCase):
         self.ids = [row["id"] for row in self.azure.discover.return_value["instances"]]
 
     def create(self, ids=None):
-        return self.client.post("/api/runs", json={"resourceIds": self.ids if ids is None else ids},
-                                auth=self.auth, headers=self.headers)
+        # Historical planning records remain readable and nonexecutable after native assignment ships.
+        from types import SimpleNamespace
+        try:
+            run = create_planning_record(self.store, self.azure.discover(),
+                                         self.ids if ids is None else ids, TARGET_BUILD)
+            return SimpleNamespace(status_code=201, json=run)
+        except GateError as error:
+            return SimpleNamespace(status_code=409, json={"error": str(error)})
 
     def test_full_id_selection_is_immutable_non_executable_and_available_readonly(self):
         self.assertEqual(self.client.post("/api/runs", json={"resourceIds": self.ids}).status_code, 401)
