@@ -236,8 +236,15 @@ class Monitoring:
                               for source in source_list if isinstance(source, dict) for stream in source.get("streams", [])}
             inspected = {"resourceId": rule_id, "state": properties.get("provisioningState"),
                          "supportedTables": [], "unsupportedFlows": False,
+                         "azureMonitorWorkspaceDestination": bool(
+                             properties.get("destinations", {}).get("monitoringAccounts")),
+                         "unsupportedReasons": [],
                          "dataCollectionEndpointConfigured": bool(properties.get("dataCollectionEndpointId")),
                          "performanceCounterSelections": [], "eventSelectionCount": 0}
+            if inspected["azureMonitorWorkspaceDestination"]:
+                inspected["unsupportedReasons"].append(
+                    "Azure Monitor workspace metrics are outside this Log Analytics collector. "
+                    "Their ingestion and health have not been checked.")
             for source in sources.get("performanceCounters", []):
                 counters = source.get("counterSpecifiers", [])
                 if not isinstance(counters, list) or not all(isinstance(value, str) for value in counters):
@@ -251,10 +258,11 @@ class Monitoring:
                                                   for source in sources.get("windowsEventLogs", []))
             dto["configuration"]["rules"].append(inspected)
             for flow in properties.get("dataFlows", []):
-                streams = set(flow.get("streams", [])) & source_streams
+                declared_streams = set(flow.get("streams", []))
+                streams = declared_streams & source_streams
                 supported = {STREAMS[value] for value in streams if value in STREAMS}
                 if (flow.get("transformKql", "source").strip() != "source" or flow.get("outputStream")
-                        or streams - STREAMS.keys()):
+                        or declared_streams - STREAMS.keys() or declared_streams - source_streams):
                     inspected["unsupportedFlows"] = True
                     continue
                 for destination in flow.get("destinations", []):
@@ -274,6 +282,9 @@ class Monitoring:
         configured = any(agent["state"] == "Succeeded" for agent in agents) and any(
             item["tables"] for item in workspaces.values())
         dto["configuration"]["status"] = "configured" if configured else "not-configured"
+        if (not configured and any(agent["state"] == "Succeeded" for agent in agents)
+                and any(rule["azureMonitorWorkspaceDestination"] for rule in dto["configuration"]["rules"])):
+            dto["configuration"]["status"] = "unsupported"
         tables = {table for item in workspaces.values() for table in item["tables"]}
         gaps = []
         if not any(agent["state"] == "Succeeded" for agent in agents):
@@ -288,7 +299,8 @@ class Monitoring:
             gaps.append("Some DCR flows are unsupported or their provisioning is incomplete.")
         dto["configuration"]["coverageGaps"] = gaps
         dto["configuration"]["limitations"] = (
-            "Supported direct Log Analytics flows only. Filters, counters and event selections may be partial; "
+            "Supported direct Log Analytics flows only, not Azure Monitor workspace/OpenTelemetry metrics. "
+            "Unsupported does not mean monitoring is absent or unhealthy. Filters, counters and event selections may be partial; "
             "DCE/AMPLS/network reachability and SQL/application coverage are not certified by ARM provisioning.")
         return workspaces if configured else {}
 
@@ -364,7 +376,7 @@ class Monitoring:
         retained_bytes = 0
         try:
             workspaces = self._configuration(target, dto, deadline)
-            dto["status"] = "not-configured" if not workspaces else "captured"
+            dto["status"] = dto["configuration"]["status"] if not workspaces else "captured"
             for entry in workspaces.values():
                 item = {"resourceId": entry["resourceId"], "queries": []}
                 dto["workspaces"].append(item)

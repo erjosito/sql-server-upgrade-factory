@@ -149,6 +149,29 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual({query["table"] for query in record["workspaces"][0]["queries"]},
                          {"Heartbeat", "InsightsMetrics", "Syslog"})
 
+    def test_otel_monitor_workspace_is_unsupported_not_missing_monitoring(self):
+        properties = self.rule["properties"]
+        properties["dataSources"] = {}
+        properties["dataFlows"] = [{"streams": ["Microsoft-OtelPerfMetrics"], "destinations": ["metrics"]}]
+        properties["destinations"] = {"monitoringAccounts": [{"name": "metrics"}]}
+        record = self.collect()
+        self.assertEqual(record["status"], "unsupported")
+        self.assertEqual(record["configuration"]["status"], "unsupported")
+        rule = record["configuration"]["rules"][0]
+        self.assertTrue(rule["unsupportedFlows"])
+        self.assertTrue(rule["azureMonitorWorkspaceDestination"])
+        self.assertIn("ingestion and health have not been checked", rule["unsupportedReasons"][0])
+        self.assertFalse(record["configuration"]["ingestionVerifiedForWindow"])
+        self.assertEqual(record["workspaces"], [])
+        self.assertFalse(any("/query" in call.args[1] for call in self.azure.http.request.call_args_list))
+
+    def test_declared_flow_without_observed_source_does_not_infer_coverage(self):
+        self.rule["properties"]["dataSources"] = {}
+        record = self.collect()
+        self.assertEqual(record["status"], "not-configured")
+        self.assertTrue(record["configuration"]["rules"][0]["unsupportedFlows"])
+        self.assertEqual(record["workspaces"], [])
+
     def test_cross_resource_targets_and_ambiguous_legacy_scope_are_rejected_before_io(self):
         with self.assertRaises(GateError):
             self.monitoring.collect(self.run["id"], "assess", ENGINE + "-other")

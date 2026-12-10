@@ -366,6 +366,11 @@ agent health, selected counters/events, retention and representative workload
 still need operator review. Only direct, untransformed supported streams are
 interpreted; other flows are identified as outside coverage. A configured
 workspace with no samples is **not** healthy, empty findings or a passing test.
+Azure Monitor workspace/OpenTelemetry metric destinations are identified
+separately from Log Analytics. If AMA is provisioned but only this unsupported
+destination is observed, the result is **unsupported**, not missing monitoring.
+The collector does not query that metrics backend or certify its ingestion.
+Declared flows without an observed source are also outside interpreted coverage.
 
 Each attempt appends a timestamped, SHA256-digested sidecar record without
 rewriting stage evidence or jobs. Reads return the latest ten attempts per
