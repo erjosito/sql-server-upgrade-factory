@@ -30,6 +30,7 @@ from discovery import discovery_scope
 from component_coverage import register_components, validation_resolved
 from knowledge_base import register_knowledge
 from monitoring import register_monitoring
+from arc_features import ArcFeatures
 
 
 def create_app(store=None, azure=None):
@@ -125,7 +126,7 @@ def create_app(store=None, azure=None):
 
     @app.get("/api/discovery")
     def discovery():
-        return jsonify(factory.azure.discover())
+        return jsonify(ArcFeatures(factory.azure).inventory(factory.azure.discover()))
 
     @app.get("/api/config")
     def configuration():

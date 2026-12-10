@@ -318,6 +318,48 @@ post-upgrade SQL 2022 backup cannot be restored to SQL 2019. Protect log chains,
 instance artifacts, encryption certificates/private keys and approved RPO/RTO.
 No automatic customer restore is implemented.
 
+## Arc feature configuration in inventory
+
+Live **Refresh Arc inventory** and newly executed **Discover** stages include
+an **Arc feature configuration** panel. Recorded Discover snapshots retain
+their observations; viewing old stages does not query Azure or rewrite history.
+Execution-time identity rechecks are not expanded into feature scans.
+
+Per Engine, read-only ARM GETs inspect BPA enablement/schedule, instance-level
+Arc automated SQL backup retention/frequencies, SQL monitoring, client connection
+history, Azure migration assessment and reported Defender status. Configuration
+and licensing/prerequisite assessment are separate columns. A reported enabled
+flag does not prove eligibility or successful operation. Free/LicenseOnly
+instance declarations are not promoted to SA/PAYG by host extension settings.
+The inventory never changes a license declaration.
+
+Per machine, checks cover SQL/AMA/CTI/Defender extensions, associated DCR streams
+and Log Analytics versus Azure Monitor workspace destinations, periodic patch
+assessment, Arc agent automatic upgrades, ESU metadata, guest configuration
+including native machine inventory, and the subscription Defender for SQL plan.
+CTI is not native machine inventory. Subscription security coverage is not
+proof that a particular SQL instance is protected.
+
+Null, omitted, disabled and unreadable settings remain distinct. API omissions
+never inherit portal defaults. The checks do not run BPA, backup, patching,
+vulnerability assessment, guest commands, workspace queries or feature setup.
+An absent Arc backup policy does not rule out SQL Agent/third-party/Azure Backup
+protection. Database-specific overrides, backup history, TDE keys and an actual
+restore rehearsal still require separate evidence and existing recovery gates.
+
+The controller needs scoped read access to SQL instances, machines/extensions,
+DCR associations/rules, guest configuration assignments and subscription SQL
+Defender pricing. Denied/unsupported/malformed resources remain explicitly
+unknown without discarding the base estate inventory. Configuration collection
+is supplemental and does not change stage pass/fail or native authorization.
+Each attempt has a cooperative 45-second budget, 30 Engine/20 machine limits,
+80 resource reads (four pages/32 rows per list), four DCRs per machine and
+1 MiB per response. Rows beyond limits remain unknown.
+
+Schemas and limits: [SQL instance settings](https://learn.microsoft.com/azure/templates/microsoft.azurearcdata/2026-01-01/sqlserverinstances),
+[BPA prerequisites](https://learn.microsoft.com/sql/sql-server/azure-arc/assess),
+[Arc automated backup policies](https://learn.microsoft.com/sql/sql-server/azure-arc/backup-local).
+
 ## Azure Monitor evidence at each stage
 
 The **Azure Monitor: configuration and stage evidence** panel reads saved

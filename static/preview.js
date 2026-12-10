@@ -257,6 +257,7 @@ function appendInventory(evidence, inventory) {
   } else scope.append(element("b", "Configured visible estate"), element("span", "Live Azure Arc collection"));
   evidence.append(scope);
   inventory = scopedInventory(inventory);
+  if (window.FactoryArcFeatures) window.FactoryArcFeatures.render(evidence, inventory);
   const formatTime = value => value ? new Date(value).toLocaleString() : "Not reported";
   const engineHosts = new Set(inventory.instances.map(item => item.machineResourceId || item.host).filter(Boolean));
   evidence.append(element("p", `${inventory.instances.length} Database Engine instances on ${engineHosts.size} servers, plus ${inventory.services.length} SQL service resources.`, "inventory-summary"));

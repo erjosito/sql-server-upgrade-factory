@@ -7,13 +7,13 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
 
 import requests
 from azure.core.exceptions import ClientAuthenticationError
 from flask import jsonify, request
 
 from factory import GateError, now
+from azure_reads import AzureReads
 
 ARM = "https://management.azure.com"
 STAGES = ("discover", "assess", "plan", "prepare", "upgrade", "validate", "signoff")
@@ -147,56 +147,10 @@ class Monitoring:
                 "window": recorded_window, "notice": NOTICE}
 
     def _json(self, method, url, deadline, body=None, logs=False):
-        if not hasattr(self.azure, "credential") or not hasattr(self.azure, "http"):
-            raise GateError("A read-only Azure credential and HTTP transport are required for monitoring retrieval.")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise GateError("Monitoring collection time budget exhausted; coverage is incomplete.")
-        scope = "https://api.loganalytics.io/.default" if logs else ARM + "/.default"
-        token = self.azure.credential.get_token(scope).token
-        with self.azure.http.request(method, url, json=body,
-                                     headers={"Authorization": "Bearer " + token},
-                                     timeout=(min(5, remaining), min(15, remaining)),
-                                     allow_redirects=False, stream=True) as response:
-            if response.status_code != 200:
-                status = response.status_code
-                raise GateError(("Monitoring access denied" if status in (401, 403) else "Monitoring request failed")
-                                + f" (HTTP {status}); verify scoped Reader/Log Analytics query access and connectivity.")
-            data = bytearray()
-            for chunk in response.iter_content(64 * 1024):
-                data.extend(chunk)
-                if len(data) > MAX_BYTES or time.monotonic() > deadline:
-                    raise GateError("Monitoring response exceeded the size/time budget; coverage is incomplete.")
-        def invalid_number(value):
-            raise GateError("Monitoring response contains a nonfinite number.")
-        result = json.loads(data, parse_constant=invalid_number)
-        if not isinstance(result, dict) or result.get("error"):
-            raise GateError("Monitoring returned an invalid or partial response; coverage is incomplete.")
-        return result
+        return AzureReads(self.azure, deadline, MAX_BYTES).json(method, url, body, logs)
 
     def _list(self, path, deadline):
-        url = ARM + path
-        prefix = urlsplit(url).path.casefold()
-        seen, rows = set(), []
-        for _ in range(4):
-            if url in seen:
-                raise GateError("Monitoring pagination repeated; coverage is incomplete.")
-            seen.add(url)
-            page = self._json("GET", url, deadline)
-            values = page.get("value")
-            if not isinstance(values, list) or not all(isinstance(item, dict) for item in values):
-                raise GateError("Invalid monitoring resource list.")
-            rows.extend(values)
-            if len(rows) > 32:
-                raise GateError("Monitoring resource limit exceeded; narrow the configured scope.")
-            url = page.get("nextLink")
-            if not url:
-                return rows
-            parsed = urlsplit(url)
-            if (parsed.scheme != "https" or parsed.netloc != "management.azure.com"
-                    or parsed.path.casefold() != prefix or parsed.fragment):
-                raise GateError("Unexpected monitoring pagination destination.")
-        raise GateError("Monitoring pagination limit exceeded; coverage is incomplete.")
+        return AzureReads(self.azure, deadline, MAX_BYTES).list(path)
 
     def _configuration(self, target, dto, deadline):
         engine = self._json("GET", ARM + target["resourceId"] + "?api-version=2026-01-01", deadline)

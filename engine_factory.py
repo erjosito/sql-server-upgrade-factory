@@ -677,12 +677,14 @@ class Factory:
     def execute_stage(self, stage, run):
         if stage == "discover":
             inventory = self.azure.target_inventory(run) if run.get("kind") == TARGET_KIND else self.azure.discover()
+            from arc_features import ArcFeatures
+            inventory = ArcFeatures(self.azure).inventory(inventory)
             return [check("arc-estate-inventory", True,
                           {"arcEnabledServers": len(inventory["machines"]),
                            "databaseEngineInstances": len(inventory["instances"]),
                            "sqlServiceResources": len(inventory["services"])},
                           "Complete Azure Arc server and SQL resource collection")], {
-                              **inventory, "componentScope": "Arc resources are not host feature/package inventory. Fixed component metadata is first collected during Assess; missing observations remain unknown."}
+                              **inventory, "componentScope": "Arc resource/feature configuration is not complete host package inventory. Fixed component metadata is first collected during Assess; missing observations remain unknown."}
         if stage == "assess":
             result = self.azure.guest("assess", run)
             unsupported = [s for s in result["externalSources"] if s["type_desc"] == "HADOOP"]
