@@ -29,6 +29,7 @@ from targets import TARGET_KIND
 from discovery import discovery_scope
 from component_coverage import register_components, validation_resolved
 from knowledge_base import register_knowledge
+from monitoring import register_monitoring
 
 
 def create_app(store=None, azure=None):
@@ -65,6 +66,7 @@ def create_app(store=None, azure=None):
     register_regression(app, store)
     register_application_tests(app, factory.application_tests)
     register_knowledge(app, factory.azure)
+    register_monitoring(app, factory.monitoring)
 
     @app.before_request
     def authorize():

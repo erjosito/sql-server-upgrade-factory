@@ -587,6 +587,8 @@ class Factory:
         self.components = ComponentCoverage(store)
         from application_validation import ApplicationTests
         self.application_tests = ApplicationTests(store, azure)
+        from monitoring import Monitoring
+        self.monitoring = Monitoring(store, azure)
 
     def submit(self, run_id, action, approved=False, stage=None):
         with self.lock:
@@ -669,6 +671,8 @@ class Factory:
             target[key].update(status="uncertain" if uncertain else "failed", error=str(error), finished=now())
             self.store.save(run)
             self.store.finish(job, str(error), uncertain=uncertain)
+        if action in STAGES:
+            self.monitoring.after_stage(run_id, action)
 
     def execute_stage(self, stage, run):
         if stage == "discover":

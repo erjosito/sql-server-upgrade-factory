@@ -318,6 +318,72 @@ post-upgrade SQL 2022 backup cannot be restored to SQL 2019. Protect log chains,
 instance artifacts, encryption certificates/private keys and approved RPO/RTO.
 No automatic customer restore is implemented.
 
+## Azure Monitor evidence at each stage
+
+The **Azure Monitor: configuration and stage evidence** panel reads saved
+evidence without contacting Azure. For a finished, recorded stage, choose
+**Check configuration and retrieve stage monitoring** to inspect the selected
+Arc machine's Azure Monitor Agent extension, associated data collection rules
+(DCRs), direct Log Analytics destinations and workspace query access. The
+collector verifies the current Engine-to-machine relationship against the
+recorded full resource IDs. Ambiguous legacy host-only matches are rejected.
+Extension provisioning is not proof of working ingestion or complete coverage.
+
+Native stage workers automatically attempt the same supplemental collection
+after recording each stage outcome, including a failed or uncertain outcome.
+They do not backfill old stages on startup. Collection never installs/enables
+AMA, modifies DCRs, grants access, starts a guest command, runs BPA, enables
+Query Store or changes an upgrade/validation/signoff result. Missing monitoring
+does not block or approve native work. Planning-only records can retrieve
+monitoring for their recorded discovery stage without becoming executable.
+
+Discover, Assess, Plan and Prepare retrieve an existing 24-hour host baseline
+ending at the recorded stage start. Upgrade uses its recorded start/finish.
+Validate and Sign off use the recorded successful Upgrade finish through their
+own finish, capped to the last 24 hours with truncation explicitly identified.
+Without a successful Upgrade, only the stage's own window is used. These are
+host observation windows, not comparable-workload or successful-build proof.
+Refreshing reuses these timestamps to pick up delayed ingestion, rather than
+silently shifting the evidence window to now.
+
+Supported datasets are Heartbeat, Perf, InsightsMetrics, Event and Syslog,
+where the associated DCR directly routes supported sources to Log Analytics.
+Performance output includes bounded whole-window CPU/memory/disk summaries
+with sample counts, observed extrema and first/last sample times;
+InsightsMetrics summaries combine dimensions at the namespace/name level
+without retaining potentially sensitive tags, so they do not prove per-disk
+or per-process health. Perf retains the counter instance name.
+Windows/Linux events contain provider/facility, ID/severity and occurrence
+counts/times, **not message bodies, command lines or SQL text**. Only the exact
+Arc machine `_ResourceId` is queried; there is no hostname-only query fallback.
+No arbitrary KQL, workspace, target or time-window input is accepted.
+
+The controller needs read access to that Engine, machine/extensions, DCR
+associations, DCRs and destination workspaces, plus permission to query the
+required Log Analytics tables. It needs outbound ARM, Entra and Log Analytics
+query connectivity. Guest AMA ingestion connectivity, private-link/DCE setup,
+agent health, selected counters/events, retention and representative workload
+still need operator review. Only direct, untransformed supported streams are
+interpreted; other flows are identified as outside coverage. A configured
+workspace with no samples is **not** healthy, empty findings or a passing test.
+
+Each attempt appends a timestamped, SHA256-digested sidecar record without
+rewriting stage evidence or jobs. Reads return the latest ten attempts per
+stage, each bound to its recorded Engine, machine and window. Denied queries,
+missing tables, partial responses, row/size/time bounds and unsupported flows
+remain explicit. Retrieval is bounded to eight rules, four workspaces, four
+list pages, 200 rows per dataset, 1 MiB per response, 2 MiB of retained query
+results per attempt and a cooperative 60-second
+collection budget. A run retaining monitoring evidence cannot be deleted as an
+empty draft. Historical/reset/imported and archived records cannot collect.
+The deployment package includes this collector and its dashboard module;
+existing Foundry registration/corpus files are not changed by this feature.
+
+See [Azure Monitor Agent and DCRs](https://learn.microsoft.com/azure/azure-monitor/agents/azure-monitor-agent-overview)
+and [SQL BPA prerequisites](https://learn.microsoft.com/sql/sql-server/azure-arc/assess).
+AMA host monitoring does not require the separate SQL BPA feature. BPA's
+Windows and SQL SA/PAYG eligibility requirements still apply if it is enabled.
+
 ## SQL component coverage
 
 The optional native lab Assess, Prepare and Validate stages collect bounded

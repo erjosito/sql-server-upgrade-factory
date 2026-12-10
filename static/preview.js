@@ -1904,6 +1904,9 @@ function renderRun() {
       provenance.append(coverage);
       evidence.append(provenance);
     }
+    if (typeof window.FactoryMonitoring?.render === "function") {
+      window.FactoryMonitoring.render(evidence, currentRun, selectedStage, {api});
+    }
     if (selectedStage === "assess") {
       appendAssessmentIntake(evidence);
       appendBpaEvidence(evidence);

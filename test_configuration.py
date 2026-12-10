@@ -178,6 +178,8 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn("component_coverage.py", names)
                 self.assertIn("regression.py", names)
                 self.assertIn("application_validation.py", names)
+                self.assertIn("monitoring.py", names)
+                self.assertIn("static/monitoring.js", names)
                 self.assertIn("static/favicon.svg", names)
                 self.assertIn("examples/orders/app.py", names)
                 self.assertIn("examples/orders/README.md", names)
