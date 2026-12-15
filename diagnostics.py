@@ -88,7 +88,7 @@ class Diagnostics:
         if (run.get("kind") != KIND or run.get("source") != SOURCE
                 or run.get("targets") != [{"server": SOURCE, "instance": "MSSQLSERVER"}]):
             return "Post-mortem collection is restricted to the fixed, ownership-checked pilot."
-        if run.get("archived") or "previewSnapshot" in run or run.get("readOnly") or run.get("recovery"):
+        if run.get("archived") or run.get("closeout") or "previewSnapshot" in run or run.get("readOnly") or run.get("recovery"):
             return "Archived, imported or reset records can only display previously retained diagnostics."
         if run.get("stages", {}).get("upgrade", {}).get("status") not in ("passed", "failed", "uncertain"):
             return "A terminal or uncertain Upgrade attempt is required before collecting its post-mortem."

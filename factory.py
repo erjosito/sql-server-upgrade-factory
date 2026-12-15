@@ -155,7 +155,7 @@ class Store:
             current = self._locked_run(db, data["id"])
             saved = dict(data)
             # A worker's older snapshot must not overwrite a later display-name change.
-            for key in ("displayName", "displayNameUpdatedAt"):
+            for key in ("displayName", "displayNameUpdatedAt", "closeout", "upgradeContinuation"):
                 if key in current:
                     saved[key] = current[key]
                 else:
@@ -220,9 +220,12 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             run = self._locked_run(db, run_id)
-            records = [*run.get("stages", {}).values(), *run.get("analysis", {}).values(), run.get("recovery", {})]
-            busy = any(record.get("status") in ("running", "uncertain") for record in records) or db.execute(
-                "SELECT 1 FROM jobs WHERE run_id=? AND status IN ('running','uncertain') LIMIT 1", (run_id,)).fetchone()
+            from execution_audit import unsettled_jobs, upgrade_resolved
+            records = [*[record for key, record in run.get("stages", {}).items()
+                         if not (key == "upgrade" and upgrade_resolved(run))],
+                       *run.get("analysis", {}).values(), run.get("recovery", {})]
+            busy = any(record.get("status") in ("running", "uncertain") for record in records) or any(
+                job["run_id"] == run_id for job in unsettled_jobs(db))
             if "previewSnapshot" not in run and busy:
                 raise GateError("Running or uncertain live work cannot be archived or unarchived.")
             db.execute("UPDATE runs SET data=json_set(data,'$.archived',json(?),'$.archivedAt',?) WHERE id=?",
@@ -234,18 +237,40 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             run = self._locked_run(db, run_id)
-            if run.get("archived") or "previewSnapshot" in run:
-                raise GateError("Archived runs and imported preview snapshots cannot execute actions.")
-            if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','uncertain')").fetchone():
+            if run.get("archived") or run.get("closeout") or "previewSnapshot" in run:
+                raise GateError("Archived, closed-out runs and imported preview snapshots cannot execute actions.")
+            from execution_audit import unsettled_jobs
+            if any(self._job_blocks(run, row["status"], json.loads(row["run_data"]) if row["run_data"] else None)
+                   for row in unsettled_jobs(db)):
                 raise GateError("Another job is running or uncertain. Inspect its result before further execution.")
             db.execute("INSERT INTO jobs(id,run_id,action,status,started) VALUES(?,?,?,?,?)",
                        (job_id, run_id, action, "running", now()))
         return job_id
 
+    def _job_blocks(self, run, status, other):
+        return True
+
     def finish(self, job_id, error=None, uncertain=False):
         with self.connect() as db:
             db.execute("UPDATE jobs SET status=?,finished=?,error=? WHERE id=?",
                        ("uncertain" if uncertain else "failed" if error else "completed", now(), error, job_id))
+
+
+def azure_read(request):
+    for attempt in range(4):
+        try:
+            response = request()
+            response.raise_for_status()
+            return response
+        except (requests.ConnectionError, requests.Timeout, requests.HTTPError) as error:
+            response = getattr(error, "response", None)
+            status = response.status_code if response is not None else None
+            if attempt == 3 or (response is not None and status not in (408, 429, 500, 502, 503, 504)):
+                raise
+            if response is not None:
+                response.close()
+            logging.warning("Retrying Azure read after transient failure: status=%s attempt=%s", status, attempt + 1)
+            time.sleep(2 ** (attempt + 1))
 
 
 class Azure:
@@ -258,8 +283,10 @@ class Azure:
         url = path if path.startswith("https://management.azure.com/") else (
             f"https://management.azure.com/subscriptions/{SUBSCRIPTION}" + path)
         token = self.credential.get_token("https://management.azure.com/.default").token
-        response = self.http.request(method, url, json=body,
+        def request():
+            return self.http.request(method, url, json=body,
                                      headers={"Authorization": f"Bearer {token}"}, timeout=90)
+        response = azure_read(request) if method.upper() == "GET" else request()
         response.raise_for_status()
         return response.json() if response.content else {}
 

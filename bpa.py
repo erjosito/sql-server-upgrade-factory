@@ -27,7 +27,7 @@ RESOURCE = re.compile(
 def _eligibility(run):
     if run.get("kind") == "read-only-assessment-case":
         return "Read-only assessment cases cannot collect live BPA evidence."
-    if run.get("archived") or "previewSnapshot" in run:
+    if run.get("archived") or run.get("closeout") or "previewSnapshot" in run:
         return "Archived runs and imported preview snapshots cannot import BPA evidence."
     assess = run.get("stages", {}).get("assess", {})
     if assess.get("status") not in ("passed", "blocked") or not assess.get("checks") or not (

@@ -132,7 +132,8 @@
       memory = {open: memory.open, binding};
       memories.set(key, memory);
     }
-    panel.open = memory.open ?? ["plan", "prepare", "validate", "signoff"].includes(stage);
+    panel.open = memory.open ?? (["plan", "prepare", "validate", "signoff"].includes(stage) &&
+      !run.componentCoverage?.validationAccepted);
     panel.addEventListener("toggle", () => { memory.open = panel.open; });
     node(panel, "summary", "SQL components and integration dependencies");
     const view = run?.componentCoverage;

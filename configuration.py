@@ -107,7 +107,9 @@ OWNER = os.getenv("FACTORY_OWNER_ID", "")
 LOCATION = os.getenv("FACTORY_LOCATION", "")
 
 
-def render_guest(script, run_id, operation=None, target=None):
+def render_guest(script, run_id, operation=None, target=None, target_build=None):
+    from upgrade_profiles import DEFAULT_TARGET_BUILD, target_profile
+    profile = target_profile(DEFAULT_TARGET_BUILD if target_build is None else target_build)
     if run_id and not re.fullmatch(r"[a-f0-9]{32}", run_id):
         raise ConfigurationError("Guest run identity must be a fixed 32-character hexadecimal ID.")
     if operation is not None and not re.fullmatch(r"[a-z-]+", operation):
@@ -120,6 +122,8 @@ def render_guest(script, run_id, operation=None, target=None):
         "__SOURCE_HOST__": config.source, "__OWNER_ID__": config.owner,
         "__STORAGE_ACCOUNT__": config.storage, "__RUN_ID__": run_id,
         "__SELECTED_TARGET__": "true" if target else "false",
+        "__TARGET_BUILD__": profile["targetBuild"],
+        "__TARGET_REQUIRES_PATCH__": "true" if profile["requiresPatch"] else "false",
         "__MACHINE_RESOURCE_ID__": target["serverResourceId"].replace("'", "''") if target else "",
         "__ENGINE_RESOURCE_ID__": target["resourceId"].replace("'", "''") if target else "",
     }

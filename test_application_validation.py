@@ -313,7 +313,11 @@ class ApplicationWorkflowTests(unittest.TestCase):
             self.assertEqual(self.service.validate(self.run["id"])["status"], "blocked")
             network.assert_not_called()
         self.run["targetBuild"] = "16.0.9999.1"
-        self.store.save(self.run)
+        with self.assertRaisesRegex(GateError, "immutable"):
+            self.store.save(self.run)
+        # Retain defense-in-depth coverage for out-of-band database corruption.
+        with self.store.connect() as db:
+            db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(self.run), self.run["id"]))
         with patch("application_validation.requests.Session") as network:
             self.assertEqual(self.service.validate(self.run["id"])["status"], "blocked")
             network.assert_not_called()

@@ -3,11 +3,12 @@ import hashlib
 import json
 import tempfile
 import unittest
+import requests
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from engine_factory import Azure, Factory, GateError, SOURCE, Store, TARGET_BUILD, UncertainExecution, preservation
+from engine_factory import Azure, Factory, GateError, SOURCE, Store, TARGET_BUILD, UncertainExecution, inline_guest_script, preservation
 
 
 class Lab:
@@ -71,7 +72,8 @@ class Lab:
             return {**copy.deepcopy(self.fixture), "major": self.major, "version": self.version,
                     "componentInventory": self.components(run)}
         if operation == "media":
-            return {"setupSigned": True, "isoSha256": "verified-media"}
+            return {"setupSigned": True, "isoSha256": "verified-media", "targetBuild": run["targetBuild"],
+                    "servicingRequired": run["targetBuild"] == TARGET_BUILD}
         if operation == "upgrade":
             if self.setup_error:
                 raise self.setup_error
@@ -115,6 +117,136 @@ class EngineTests(unittest.TestCase):
         for action in ("discover", "assess", "plan"):
             self.do(action)
         return self.do("prepare", True)
+
+    def test_rtm_target_runs_setup_and_required_reboot_without_cu_then_validates(self):
+        self.run = self.store.create("16.0.1000.6")
+        guest = self.lab.guest
+        def setup_reboot(operation, run):
+            result = guest(operation, run)
+            if operation == "upgrade":
+                result.update(setupExit=3010, restartRequired=True)
+            return result
+        self.lab.guest = setup_reboot
+        self.lab.reboot = Mock()
+        self.prepared()
+        upgraded = self.do("upgrade", True)["stages"]["upgrade"]
+        self.assertEqual(upgraded["status"], "passed", upgraded)
+        self.assertEqual(upgraded["details"]["servicing"]["status"], "not-required")
+        self.lab.reboot.assert_called_once()
+        self.assertNotIn("service", self.lab.calls)
+        self.assertEqual(self.do("validate")["stages"]["validate"]["status"], "passed")
+        self.assertEqual(self.do("signoff", True)["stages"]["signoff"]["status"], "passed")
+        self.assertEqual(self.lab.version, "16.0.1000.6")
+
+    def test_rtm_validation_rejects_a_different_build_and_target_cannot_be_changed(self):
+        self.run = self.store.create("16.0.1000.6")
+        changed = copy.deepcopy(self.run)
+        changed["targetBuild"] = TARGET_BUILD
+        with self.assertRaisesRegex(GateError, "immutable"):
+            self.store.save(changed)
+        for build in (None, {}, "17.0.1000.7", "16.0.9999.1", "';Write-Output unsafe"):
+            with self.subTest(build=build), self.assertRaisesRegex(GateError, "Unsupported target"):
+                self.store.create(build)
+        self.prepared()
+        self.do("upgrade", True)
+        self.lab.version = TARGET_BUILD
+        validation = self.do("validate")["stages"]["validate"]
+        self.assertEqual(validation["status"], "blocked")
+        self.assertEqual(next(c for c in validation["checks"] if c["id"] == "live-target-build")["status"], "fail")
+
+    def test_guest_payload_compression_preserves_utf8_and_small_scripts(self):
+        import base64
+        import gzip
+        script = "param([string]$EvidenceUri)\n" + ("Write-Output 'caf\u00e9'\n" * 2500)
+        wire = inline_guest_script(script)
+        payload = wire.split("FromBase64String('", 1)[1].split("')", 1)[0]
+        self.assertEqual(gzip.decompress(base64.b64decode(payload)).decode("utf-8"), script)
+        self.assertLessEqual(len(wire.encode("utf-8")), 28 * 1024)
+        self.assertIn("-EvidenceUri $EvidenceUri", wire)
+        self.assertEqual(inline_guest_script("Write-Output 'small'"), "Write-Output 'small'")
+
+    def test_incompressible_oversized_guest_payload_is_rejected_before_submission(self):
+        import base64
+        import random
+        script = base64.b64encode(random.Random(0).randbytes(40000)).decode("ascii")
+        with self.assertRaisesRegex(GateError, "after compression"):
+            inline_guest_script(script)
+
+    def test_guest_cleanup_waits_until_arc_command_is_absent(self):
+        import requests
+        azure = Azure()
+        response = requests.Response()
+        response.status_code = 404
+        missing = requests.HTTPError(response=response)
+        with patch.object(azure, "arm", side_effect=[{}, {"properties": {"provisioningState": "Deleting"}}, missing]) as arm, \
+                patch("engine_factory.time.sleep"):
+            azure.remove_guest_command("/command")
+        self.assertEqual([call.args for call in arm.call_args_list],
+                         [("DELETE", "/command"), ("GET", "/command"), ("GET", "/command")])
+
+    def test_guest_cleanup_timeout_blocks_next_operation(self):
+        azure = Azure()
+        with patch.object(azure, "arm", return_value={}), patch("engine_factory.time.sleep"), \
+                patch("engine_factory.time.monotonic", side_effect=[0, 1, 901]):
+            with self.assertRaisesRegex(UncertainExecution, "deletion has not completed"):
+                azure.remove_guest_command("/command")
+
+    def test_guest_cleanup_allows_slow_post_reboot_deletion_without_resubmitting_delete(self):
+        azure = Azure()
+        response = requests.Response()
+        response.status_code = 404
+        missing = requests.HTTPError(response=response)
+        with patch.object(azure, "arm", side_effect=[{}, {"properties": {"provisioningState": "Deleting"}}, missing]) as arm, \
+                patch("engine_factory.time.sleep"), patch("engine_factory.time.monotonic", side_effect=[0, 1, 600]):
+            azure.remove_guest_command("/command")
+        self.assertEqual([call.args for call in arm.call_args_list],
+                         [("DELETE", "/command"), ("GET", "/command"), ("GET", "/command")])
+
+    def selected_run(self, machine):
+        from engine_factory import ARC_PATH, SUBSCRIPTION
+        from targets import TARGET_KIND
+        run = self.store.create()
+        machine_id = f"/subscriptions/{SUBSCRIPTION}{ARC_PATH.rsplit('/', 1)[0]}/{machine}"
+        run.update(kind=TARGET_KIND, source=machine, targets=[{
+            "server": machine, "instance": "MSSQLSERVER",
+            "serverResourceId": machine_id,
+            "resourceId": machine_id.split("/providers/")[0] +
+                "/providers/Microsoft.AzureArcData/SqlServerInstances/" + machine}])
+        with self.store.connect() as db:
+            db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(run), run["id"]))
+        return run
+
+    def test_uncertain_different_machine_does_not_block_pilot_or_modify_old_job(self):
+        other = self.selected_run("other-source")
+        job = self.store.claim(other["id"], "assess")
+        self.store.finish(job, "Inspect transport", uncertain=True)
+        self.store.claim(self.run["id"], "discover")
+        self.assertEqual(self.store.jobs(other["id"])[0]["status"], "uncertain")
+
+    def test_running_different_machine_still_blocks_controller(self):
+        other = self.selected_run("other-source")
+        self.store.claim(other["id"], "assess")
+        with self.assertRaisesRegex(GateError, "running or uncertain"):
+            self.store.claim(self.run["id"], "discover")
+
+    def test_uncertain_selected_alias_of_pilot_still_blocks(self):
+        other = self.selected_run(SOURCE)
+        other["targets"][0]["serverResourceId"] = other["targets"][0]["serverResourceId"].upper()
+        with self.store.connect() as db:
+            db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(other), other["id"]))
+        job = self.store.claim(other["id"], "assess")
+        self.store.finish(job, "Inspect transport", uncertain=True)
+        with self.assertRaisesRegex(GateError, "running or uncertain"):
+            self.store.claim(self.run["id"], "discover")
+
+    def test_unknown_uncertain_machine_still_blocks_globally(self):
+        other = self.store.create()
+        with self.store.connect() as db:
+            db.execute("UPDATE runs SET data=json_set(data,'$.kind','historical') WHERE id=?", (other["id"],))
+        job = self.store.claim(other["id"], "assess")
+        self.store.finish(job, "Unknown identity", uncertain=True)
+        with self.assertRaisesRegex(GateError, "running or uncertain"):
+            self.store.claim(self.run["id"], "discover")
 
     def test_feature_dependency_blocks_otherwise_supported_instance(self):
         self.lab.external_sources = [{"databaseName": "FactoryUpgradeDemo", "name": "LegacyBlob",
@@ -230,6 +362,27 @@ class EngineTests(unittest.TestCase):
                 azure.checkpoint(self.run, self.store.save)
         guest.assert_not_called()
 
+    def test_checkpoint_resumes_sql_after_terminal_quiesce_failure(self):
+        azure = Azure()
+        with patch.object(azure, "owned", side_effect=self.lab.owned), \
+                patch.object(azure, "guest", side_effect=[GateError("Evidence upload failed"), {}]) as guest, \
+                patch.object(azure, "compute_action") as compute:
+            with self.assertRaisesRegex(GateError, "Evidence upload failed"):
+                azure.checkpoint(self.run, self.store.save)
+        self.assertEqual([call.args[0] for call in guest.call_args_list], ["quiesce", "resume-services"])
+        compute.assert_not_called()
+        self.assertNotEqual(self.store.get(self.run["id"])["checkpoint"]["state"], "ready")
+
+    def test_checkpoint_does_not_compete_with_uncertain_quiesce(self):
+        azure = Azure()
+        with patch.object(azure, "owned", side_effect=self.lab.owned), \
+                patch.object(azure, "guest", side_effect=UncertainExecution("Unknown guest state")) as guest, \
+                patch.object(azure, "compute_action") as compute:
+            with self.assertRaises(UncertainExecution):
+                azure.checkpoint(self.run, self.store.save)
+        self.assertEqual(guest.call_count, 1)
+        compute.assert_not_called()
+
     def test_checkpoint_persists_capture_error_before_failing_resume(self):
         azure = Azure()
         original = GateError("Poll denied https://management.azure.com/operation?sig=private")
@@ -298,10 +451,13 @@ class EngineTests(unittest.TestCase):
         first, second = Mock(), Mock()
         first.json.return_value = {"status": "InProgress"}
         second.json.return_value = {"status": "Succeeded"}
-        azure.http.get.side_effect = [first, second]
+        transient = requests.Response()
+        transient.status_code = 503
+        transient.raw = Mock()
+        azure.http.get.side_effect = [transient, first, second]
         with patch("engine_factory.time.sleep"):
             azure.compute_action("restart")
-        self.assertEqual(azure.http.get.call_count, 2)
+        self.assertEqual(azure.http.get.call_count, 3)
         azure.http.request.return_value.headers = {"Location": "https://management.azure.com/test-operation"}
         second.content = b""
         second.status_code = 204
@@ -478,7 +634,7 @@ class EngineTests(unittest.TestCase):
 class PostmortemTests(unittest.TestCase):
     def setUp(self):
         self.azure = Azure()
-        self.run = {"id": "a" * 32, "kind": "instance-upgrade-v1", "source": SOURCE}
+        self.run = {"id": "a" * 32, "kind": "instance-upgrade-v1", "source": SOURCE, "targetBuild": TARGET_BUILD}
 
     def test_terminal_success_collects_without_changing_original_result(self):
         for operation in ("upgrade", "service", "validate"):
@@ -495,7 +651,7 @@ class PostmortemTests(unittest.TestCase):
                 collect.assert_called_once_with(self.run)
                 self.assertEqual(self.run["postmortems"][-1]["status"], "collected")
 
-    def test_terminal_timeout_collects_but_preserves_original_uncertainty(self):
+    def test_terminal_timeout_defers_diagnostics_and_preserves_original_uncertainty(self):
         original = UncertainExecution("Original command timed out")
 
         def native(action, run, execution):
@@ -503,11 +659,12 @@ class PostmortemTests(unittest.TestCase):
             raise original
 
         with patch.object(self.azure, "_guest", side_effect=native), \
-                patch.object(self.azure, "collect_postmortem", return_value={"artifact": "private/log.json"}):
+                patch.object(self.azure, "collect_postmortem") as collect:
             with self.assertRaises(UncertainExecution) as raised:
                 self.azure.guest("upgrade", self.run)
         self.assertIs(raised.exception, original)
-        self.assertEqual(self.run["postmortems"][0]["originalExecutionState"], "TimedOut")
+        collect.assert_not_called()
+        self.assertEqual(self.run["postmortems"][0]["status"], "deferred")
 
     def test_unknown_transport_defers_without_competing_command(self):
         with patch.object(self.azure, "_guest", side_effect=UncertainExecution("Lost remote status")), \
@@ -516,6 +673,18 @@ class PostmortemTests(unittest.TestCase):
                 self.azure.guest("service", self.run)
         collect.assert_not_called()
         self.assertEqual(self.run["postmortems"][0]["status"], "deferred")
+
+    def test_terminal_command_pending_cleanup_defers_competing_diagnostics(self):
+        def native(action, run, execution):
+            execution.update(command="original", terminal=True, state="Succeeded", cleanupPending=True)
+            raise UncertainExecution("Deletion pending")
+
+        with patch.object(self.azure, "_guest", side_effect=native), \
+                patch.object(self.azure, "collect_postmortem") as collect:
+            with self.assertRaisesRegex(UncertainExecution, "Deletion pending"):
+                self.azure.guest("upgrade", self.run)
+        collect.assert_not_called()
+        self.assertIn("cleanup is pending", self.run["postmortems"][0]["reason"])
 
     def test_collection_error_is_separate_redacted_and_does_not_mask_native_failure(self):
         original = GateError("Actual installer failed")
@@ -558,15 +727,20 @@ class PostmortemTests(unittest.TestCase):
         owned.assert_not_called()
 
     def test_fixed_collector_archives_verified_immutable_diagnostics_without_lease(self):
-        payload = json.dumps({"scope": "Read-only", "summary": {"status": "captured"}}).encode()
+        import requests
+        payload = json.dumps({"scope": "Read-only", "runId": self.run["id"], "host": SOURCE,
+                              "summary": {"status": "captured"}}).encode()
         digest = hashlib.sha256(payload).hexdigest()
         storage = Mock()
         blob = storage.get_container_client.return_value.get_blob_client.return_value
         blob.download_blob.return_value.readall.return_value = payload
+        missing = requests.Response()
+        missing.status_code = 404
         responses = [
             {"value": []}, {},
             {"properties": {"instanceView": {"executionState": "Succeeded", "exitCode": 0,
              "output": 'FACTORY_JSON:{"artifactSha256":"' + digest + '"}'}}}, {},
+            requests.HTTPError(response=missing),
         ]
         with patch.dict("os.environ", {"FACTORY_STORAGE_ACCOUNT": "exampleevidence"}), \
                 patch.object(self.azure, "owned"), patch.object(self.azure, "arm", side_effect=responses) as arm, \

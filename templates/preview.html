@@ -8,24 +8,32 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/preview.css">
   <link rel="stylesheet" href="/static/telemetry-evidence.css">
+  <link rel="stylesheet" href="/static/workspace.css">
   <script src="/static/telemetry-evidence.js" defer></script>
   <script src="/static/component-evidence.js" defer></script>
   <script src="/static/regression.js" defer></script>
   <script src="/static/application-validation.js" defer></script>
   <script src="/static/arc-features.js" defer></script>
   <script src="/static/monitoring.js" defer></script>
+  <script src="/static/run-operations.js" defer></script>
   <script src="/static/preview.js" defer></script>
 </head>
 <body>
   <header><span class="brand">SQL / UPGRADE FACTORY</span><span class="header-note">Evidence-backed planning</span><span class="preview-tag">Technical preview</span></header>
   <main>
     <div class="preview-notice" id="controller-notice"><b>Live inventory.</b> Loading controller status.</div>
-    <section class="heading"><div><p class="eyebrow">APPROVAL-GATED UPGRADE PIPELINE</p><h1>SQL Server upgrade factory</h1><p class="subtitle">Discover, assess, upgrade and validate SQL Server instances.</p></div><div class="scope-label">EXECUTION SCOPE<br><strong>Selected Arc SQL instances</strong></div></section>
+    <section class="heading"><div><p class="eyebrow">FROM ESTATE VISIBILITY TO VERIFIED CHANGE</p><h1>SQL Server upgrade factory</h1><p class="subtitle">Modernize SQL Server where it runs, with Azure Arc.</p></div><div class="scope-label">APPROVAL-GATED EXECUTION<br><strong>Evidence before acceptance</strong></div></section>
+    <section class="arc-context" aria-label="How Azure Arc supports this workflow">
+      <div><b>One estate view</b><p id="arc-estate-context">Arc-enabled servers and SQL instances, with explicit collection scope.</p></div>
+      <div><b>Controlled change through Arc</b><p>Fixed guest commands. Native SQL Setup. Approval before disruption.</p></div>
+      <div><b>Evidence, not assumptions</b><p>Private artifacts, exact-build checks and scoped owner acceptance.</p></div>
+    </section>
     <section class="run-bar" aria-label="Upgrade run controls">
       <label for="run-select">UPGRADE RUN</label><select id="run-select"><option value="">Select a recorded run</option></select>
       <button id="new-run" disabled>New upgrade run</button>
-      <button id="rename-run" disabled>Rename run</button>
+      <details class="run-menu"><summary>Run options</summary><div><button id="rename-run" disabled>Rename run</button>
       <button id="delete-draft" hidden>Delete empty draft</button><button id="archive-run" disabled>Archive run</button>
+      <a id="run-permalink" hidden>Link to this view</a></div></details>
       <label class="archive-filter"><input id="show-archived" type="checkbox"> Show archived</label>
       <a id="download-evidence" hidden>Download evidence</a><span id="job-status" role="status"></span>
     </section>
@@ -36,7 +44,9 @@
         <div><dt>Recorded source</dt><dd id="source-host"></dd><dd id="source-instance"></dd></div>
         <div><dt>Observed baseline / assessment</dt><dd id="source-build"></dd></div>
         <div><dt id="target-state">Configured target build</dt><dd id="target-build"></dd></div>
+        <div><dt>Observed after upgrade</dt><dd id="observed-build"></dd></div>
       </dl>
+      <p id="run-outcome" class="run-outcome"></p>
       <p id="run-snapshot" class="inventory-caption" hidden></p>
     </section>
     <details class="recovery-panel" id="recovery-panel" hidden>
@@ -45,6 +55,7 @@
       <div id="recovery-evidence"></div>
     </details>
     <p id="run-history" class="run-history" hidden></p>
+    <section id="run-operations" aria-label="Execution observations and rehearsal closeout" hidden></section>
     <section class="pipeline" aria-label="Upgrade stages">
       <button class="stage selected" data-stage="discover" aria-pressed="true"><span>01</span><b>Discover</b><small>Arc + instance inventory</small><em id="discovery-state">Connecting to Azure</em></button>
       <button class="stage" data-stage="assess"><span>02</span><b>Assess</b><small>Prerequisites + blockers</small><em>Needs evidence</em></button>
@@ -63,8 +74,8 @@
         <div class="execution-box"><div><b id="execution-title">Collect evidence before approval</b><p id="execution-copy"></p></div><button disabled id="execution-button">Select an upgrade run</button></div>
         <details class="scope-details"><summary>Supported upgrade scope and acceptance</summary><p>In-place SQL Server 2019 Developer default-instance upgrades to the configured SQL Server 2022 build, with before/after instance evidence and recorded pre-upgrade backups. Manual database recovery is not implemented or tested by this prototype. Application, performance and SQL component acceptance have their own evidence and sign-off requirements.</p></details>
       </article>
-      <aside class="expert-panel">
-        <div class="expert-heading"><div class="expert-icon">SQL</div><div><h2>SQL Upgrade expert</h2><span>Grounded Foundry prompt agent</span></div><span class="read-only">READ ONLY</span></div>
+      <details class="expert-panel">
+        <summary class="expert-heading"><div class="expert-icon">SQL</div><div><h2>SQL Upgrade expert</h2><span>Evidence-grounded guidance with Microsoft Foundry</span></div><span class="read-only">ADVISORY ONLY</span></summary>
         <p class="expert-intro">Explains evidence, flags missing checks and recommends the next step. Grounded in curated SQL Server guidance.</p>
         <div class="example-label" id="expert-status">EVIDENCE-GROUNDED ADVISORY</div>
         <div id="expert-answer" class="expert-answer"></div>
@@ -78,7 +89,7 @@
         </form>
         <button id="knowledge-toggle" class="knowledge-button" aria-expanded="false">Explore the knowledge pack</button>
         <div class="expert-boundary">Cannot execute Setup, approve an upgrade or override a failed gate.</div>
-      </aside>
+      </details>
     </section>
     <section class="knowledge-panel" id="knowledge-panel" hidden>
       <div><p class="eyebrow">CUSTOMER-MANAGED MARKDOWN</p><h2>SQL Upgrade expert knowledge pack</h2><p>Upload reviewed UTF-8 Markdown, overwrite by uploading the same filename, or delete documents. No in-app editing. Each change registers a new Foundry agent version before activation; it does not authorize SQL work.</p></div>
@@ -93,12 +104,13 @@
       <p class="inventory-caption">Deletion removes a document from active knowledge, not from older Foundry agent versions. Version retention is managed separately.</p>
       <ul class="knowledge-list" id="knowledge-list"><li>Loading the document catalog...</li></ul>
     </section>
-    <section class="wave-plans panel" aria-labelledby="wave-plans-title">
-      <div class="panel-heading"><h2 id="wave-plans-title">Rollout wave planning</h2><button id="plan-waves" class="knowledge-button" type="button">Plan rollout waves</button></div>
+    <details class="wave-plans panel" aria-labelledby="wave-plans-title">
+      <summary><h2 id="wave-plans-title">Rollout wave planning</h2></summary>
+      <button id="plan-waves" class="knowledge-button" type="button">Plan rollout waves</button>
       <p class="description"><b>Planning only. Wave execution is not implemented.</b> Organize actual Arc engine instances into ordered named waves. Create independent executable upgrade runs from the inventory.</p>
       <p id="wave-plans-status" class="inventory-caption" role="status">Loading saved plans...</p>
       <div id="wave-plan-list"></div>
-    </section>
+    </details>
     <footer><span class="footer-label">TECHNOLOGY MAP</span><div class="footer-tools">
       <button data-tool="inventory">Arc inventory</button><button data-tool="runcommand">Arc Run Command</button><button data-tool="ssms">SSMS assessment</button><button data-tool="setup">SQL Server Setup</button><button data-tool="querystore">Query Store</button><button data-tool="bpa">Arc SQL BPA</button><button data-tool="connections">Arc SQL connections</button><button data-tool="foundry">Microsoft Foundry</button>
     </div>Select a technology for its role, integration status and Microsoft guidance.</footer>
@@ -109,7 +121,7 @@
     <p class="description">Planning only. Wave execution is not implemented. Shared servers may be included in a plan, but no engine change is scheduled or executed.</p>
     <form id="wave-plan-form">
       <label class="inventory-search-label" for="wave-plan-name">Plan name</label><input id="wave-plan-name" class="inventory-search" maxlength="80" required>
-      <p class="inventory-caption">Configured target: <b id="wave-plan-target"></b></p>
+      <label>Target release/build <select id="wave-plan-target" class="inventory-search" required></select></label>
       <div id="wave-name-list" class="wave-name-list"></div>
       <button id="add-plan-wave" class="knowledge-button" type="button">Add next wave</button>
       <label class="inventory-search-label" for="wave-resource-search">Search actual Arc engine instances</label>
@@ -124,7 +136,8 @@
     <form method="dialog"><button class="close-dialog" aria-label="Close new run choices">Close</button></form>
     <p class="eyebrow">TARGET-BOUND EXECUTION</p><h2 id="new-run-title">New upgrade run</h2>
     <p class="description">Create an independent upgrade run for each selected Engine. Discovery is recorded, not guest verified. Creating runs does not start SQL, Setup or guest commands: execute each run's stages explicitly. The current native upgrade path supports standalone Windows SQL Server 2019 Developer default instances (MSSQLSERVER) to the configured SQL Server 2022 build; assessment verifies prerequisites before upgrade.</p>
-    <p class="inventory-caption">Configured target build: <b id="new-run-target-build"></b></p>
+    <label>Target release/build <select id="new-run-target-build" class="inventory-search" required></select></label>
+    <p class="inventory-caption">Choose an implemented target before assessment. RTM skips CU servicing and is for isolated testing, not production readiness. The target is fixed for the lifetime of the run; other major-version executors are not implemented.</p>
     <form id="new-run-form">
       <fieldset id="new-run-targets"><legend>Arc Database Engine instances</legend></fieldset>
       <p id="new-run-status" class="inventory-caption" role="status"></p>

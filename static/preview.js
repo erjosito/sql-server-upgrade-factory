@@ -24,7 +24,7 @@ const tools = {
     output: "The saved assessment JSON and remediation findings, intended to be attached as evidence to the Assess stage.",
     prerequisites: "SSMS 21+, the Hybrid and Migration workload, SQL connectivity and a sysadmin login for the assessment.",
     limits: "The documented workflow is interactive. An unattended fleet API has not been validated. Application and performance acceptance require their own evidence.",
-    integration: "Private upload of operator-supplied JSON with original bytes, digest and declared scope retained. No genuine sample/schema has been validated, so this intake recognizes no SSMS findings and cannot assess compatibility or complete stages.",
+    integration: "Private upload retains original bytes, digest and declared scope. One inspected compatibility-only SqlOnPrem-to-SQL-2022 JSON shape is recognized at summary/count level. Findings and target scope are not validated; intake cannot establish compatibility or complete stages.",
     url: "https://learn.microsoft.com/en-us/ssms/migrate/upgrade-sql-server"
   },
   bpa: {
@@ -105,7 +105,7 @@ const stages = {
   plan: {
     title: "Plan the instance upgrade", state: "Draft plan",
     description: "Select an in-place Database Engine upgrade on an isolated instance. Make the outage, servicing level, recovery approach and acceptance boundaries explicit.",
-    action: "Record the upgrade plan", actionCopy: "Pin SQL Server 2022 CU28, retain existing database compatibility levels and define outage, recovery and acceptance boundaries."
+    action: "Record the upgrade plan", actionCopy: "Confirm the selected release/build, retain existing database compatibility levels and define outage, recovery and acceptance boundaries."
   },
   prepare: {
     title: "Prepare recovery and execution", state: "Recovery required",
@@ -115,7 +115,7 @@ const stages = {
   upgrade: {
     title: "Upgrade the SQL Server instance", state: "Operator approval",
     description: "Execute SQL Server Setup /ACTION=Upgrade on the dedicated instance, within the approved maintenance window.",
-    action: "Approve the engine upgrade", actionCopy: "A completed preparation gate and explicit approval are required. Setup and CU servicing run separately, with any required restart between them."
+    action: "Approve the engine upgrade", actionCopy: "A completed preparation gate and explicit approval are required. CU servicing runs only for a patched target, with any required restart after each installer."
   },
   validate: {
     title: "Validate the upgraded instance", state: "Not run",
@@ -276,7 +276,6 @@ function appendInventory(evidence, inventory) {
     appendInventoryTable(services, inventory.services, "service", formatTime);
     evidence.append(services);
   }
-  evidence.append(element("p", inventory.notice, "inventory-caption"));
 }
 
 function appendVersionChart(container, instances) {
@@ -712,6 +711,17 @@ function sqlBuildLabel(build) {
   const year = Object.keys(sqlReleaseMajors).find(year => sqlReleaseMajors[year] === major);
   return year ? `SQL Server ${year} (${build})` : build;
 }
+function populateUpgradeTargets(id) {
+  const select = document.getElementById(id);
+  select.replaceChildren();
+  for (const profile of controller?.upgradeTargets || []) {
+    const option = element("option", `${profile.label} (${profile.targetBuild})${profile.warning ? " - " + profile.warning : ""}`);
+    option.value = profile.targetBuild;
+    select.append(option);
+  }
+  select.value = controller?.targetBuild || "";
+  if (!select.value || !select.children.length) throw new Error("No implemented target catalog is available. Reload configuration before creating a run.");
+}
 function updateWaveSelections() {
   const query = document.getElementById("wave-resource-search").value.trim().toLowerCase();
   let selected = 0;
@@ -753,7 +763,6 @@ async function openWavePlanner() {
   document.getElementById("wave-plan-dialog").showModal();
   document.getElementById("wave-plan-name").value = "";
   document.getElementById("wave-resource-search").value = "";
-  document.getElementById("wave-plan-target").textContent = controller?.targetBuild || "Target not configured";
   document.getElementById("wave-plan-status").textContent = "Reading actual Azure Arc engine inventory...";
   document.getElementById("wave-name-list").replaceChildren();
   document.getElementById("wave-resource-list").replaceChildren();
@@ -761,6 +770,7 @@ async function openWavePlanner() {
   waveNames = [];
   waveRows = [];
   try {
+    populateUpgradeTargets("wave-plan-target");
     const inventory = discovery || await api("/api/discovery");
     discovery = inventory;
     const targetMajor = Number.parseInt(controller?.targetBuild, 10);
@@ -827,7 +837,8 @@ async function loadWavePlans() {
 }
 function busy() {
   const observation = connectivityViews.get(currentRun?.id);
-  return Boolean(currentRun?.jobs?.some(job => job.status === "running" || job.status === "uncertain") ||
+  return Boolean(currentRun?.jobs?.some(job => job.status === "running" || (job.status === "uncertain" &&
+    !(currentRun.upgradeContinuationResolved && job.id === currentRun.upgradeContinuation?.originalJobId))) ||
     [...diagnosticViews.values()].some(view => view.capturing) ||
     observation?.capturing || (observation?.data?.captureAllowed === false &&
       ["running", "uncertain"].includes(observation.data.latest?.status)));
@@ -857,17 +868,21 @@ function isPresentedEvidence(id) {
 }
 function appendChecks(container, checks, prefix) {
   for (const check of checks || []) {
+    const resolved = selectedStage === "validate" && currentRun?.componentValidationResolved === true &&
+      check.id === "component-test-acceptance";
+    const status = resolved ? "pass" : check.status;
     const row = element("div", "", "evidence-row");
     row.id = prefix + check.id;
-    const dot = element("span", check.status === "pass" ? "+" :
-      ["fail", "failed", "blocked"].includes(check.status) ? "!" : "i", "evidence-dot");
-    dot.dataset.state = stateTone(check.status);
+    const dot = element("span", status === "pass" ? "+" :
+      ["fail", "failed", "blocked"].includes(status) ? "!" : "i", "evidence-dot");
+    dot.dataset.state = stateTone(status);
     const copy = element("div", "", "evidence-copy");
     copy.append(element("b", check.id === "supported-external-dependencies" ?
       "SQL Server 2022 Hadoop external-source rule" : check.id.replaceAll("-", " ")), element("p",
       `Observed: ${evidenceValue(check.observed)}. Expected: ${evidenceValue(check.expected)}`));
     const badge = element("span", "", "evidence-status");
-    setBadge(badge, check.status, check.status);
+    setBadge(badge, resolved ? "Resolved by acceptance" : check.status, status);
+    if (resolved) copy.append(element("p", "Current digest-bound component acceptance resolves the original gate. The original blocked result is retained in collected evidence.", "acceptance-resolution"));
     row.append(dot, copy, badge);
     container.append(row);
   }
@@ -897,12 +912,12 @@ function appendDemoChangePlan(container) {
   const intent = currentRun?.stages?.plan?.details;
   const facts = element("dl", "", "inventory-facts");
   for (const [label, value] of [
-    ["Configured target", `${currentRun?.targetBuild || "Not recorded"}. Fixed when the draft was created, before Assess. Plan confirms a provisional target, not a selection from a fully validated target matrix.`],
+    ["Selected target", `${currentRun?.targetBuild || "Not recorded"}. Chosen when the draft was created, before Assess, and immutable. Choosing an implemented target does not certify compatibility.`],
     ["Method", intent?.method ? `Recorded intent: ${intent.method}.` :
       "No method has been recorded. The configured demo path is an in-place Database Engine upgrade, not an observed execution."],
-    ["Demo path and rationale", "In-place on the existing VM / default instance: SQL Setup, then the pinned CU. Illustrative choice for a single disposable instance: preserve identity and avoid application repointing. Suitability for another workload is not established."],
+    ["Demo path and rationale", "In-place on the existing VM / default instance: SQL Setup, then CU servicing only for a patched target. Illustrative choice for a single disposable instance: preserve identity and avoid application repointing. Suitability for another workload is not established."],
     ["Alternative", "Side-by-side: a new instance plus data migration and application repointing. Requires a separate executor that is not implemented. Neither alternative comparison nor reference target options prove all paths are validated."],
-    ["Execution and media", "Arc Run Command delivers the script. The VM downloads the ISO and CU directly from Microsoft over HTTPS. Prepare verifies signatures and records hashes; Upgrade runs SQL Setup and the CU locally. This describes the workflow, not evidence that these steps completed."],
+    ["Execution and media", "Arc Run Command delivers the script. The VM downloads the ISO and any selected CU directly from Microsoft over HTTPS. Prepare verifies signatures and records hashes; Upgrade runs SQL Setup and, only when selected, CU servicing locally. This describes the workflow, not evidence that these steps completed."],
     ["Illustrative schedule", "Next maintenance window; reserve 2 hours for planning purposes. This is an estimate, not measured duration or a booked window."],
     ["Illustrative responsibilities", "DBA team: SQL checks, backup/recovery rehearsal and change execution. Infrastructure team: original-version recovery capacity and installation media. Application owner: application acceptance. Operator approval is still required; no CAB approval is claimed."],
     ["Preconditions", "Verified pre-upgrade backups, original-version recovery capacity, required keys, trusted installation media and a rehearsed restore plan. Missing evidence remains a recovery gap."],
@@ -1265,7 +1280,8 @@ async function loadDiagnostics(runId, capture = false) {
 function appendUpgradeDiagnostics(container) {
   const panel = element("details", "", "assessment-intake scope-details");
   panel.id = "upgrade-diagnostics";
-  panel.open = collectedViews.get(stageViewKey() + ":diagnostics")?.open ?? true;
+  panel.open = collectedViews.get(stageViewKey() + ":diagnostics")?.open ??
+    (currentRun?.stages?.upgrade?.status !== "passed" && !currentRun?.upgradeContinuationResolved);
   panel.append(element("summary", "DBA diagnostics / recorded Upgrade evidence"),
     element("p", "Controller and Arc Run Command wrapper outcomes are separate from SQL Server Setup. A wrapper exit code is not a SQL Setup exit code. Setup exit 3010 means a restart is required; it does not by itself prove the controller succeeded, CU servicing completed or the target build was validated. Viewing evidence does not retry Setup or issue a VM command.", "inventory-caption"));
   if (isAssessmentCase(currentRun)) {
@@ -1327,6 +1343,10 @@ function appendUpgradeDiagnostics(container) {
   ]) {
     if (!result) continue;
     panel.append(element("h3", label));
+    if (result.status === "not-required") {
+      panel.append(element("p", "No CU was selected for this RTM target; no servicing command was required.", "inventory-caption"));
+      continue;
+    }
     const facts = element("dl", "", "inventory-facts");
     for (const [name, value] of [["Recorded exit code", result[exitField]],
       ["Recorded restart required", result.restartRequired], ["Source host", result.host],
@@ -1788,6 +1808,8 @@ function renderRun() {
   const version = baseline?.version || assessment?.version;
   const edition = baseline?.edition || assessment?.edition;
   const source = currentRun?.source;
+  const observed = currentRun?.upgradeContinuation?.verification?.observed ||
+    currentRun?.stages?.upgrade?.details?.observed || currentRun?.stages?.validate?.details;
   const targets = currentRun?.targets || [];
   document.getElementById("selected-run-details").hidden = !currentRun;
   document.getElementById("source-host").textContent = baseline?.serverName || assessment?.serverName ||
@@ -1798,7 +1820,17 @@ function renderRun() {
     source?.instanceName || "Instance not recorded";
   document.getElementById("source-build").textContent = version ?
     `${sqlBuildLabel(version)}${edition ? " / " + edition : " / edition not recorded"}` : "Awaiting assessment";
-  document.getElementById("target-build").textContent = currentRun?.targetBuild ? sqlBuildLabel(currentRun.targetBuild) : "Target not configured";
+  const profile = controller?.upgradeTargets?.find(target => target.targetBuild === currentRun?.targetBuild);
+  document.getElementById("target-build").textContent = profile ? `${profile.label} (${profile.targetBuild})` :
+    currentRun?.targetBuild ? sqlBuildLabel(currentRun.targetBuild) : "Target not configured";
+  document.getElementById("observed-build").textContent = observed?.version ? sqlBuildLabel(observed.version) : "Not yet observed";
+  document.getElementById("run-outcome").textContent = currentRun?.closeout ?
+    "Closed rehearsal. The operator recorded source restoration and recovery-asset retirement; the upgrade results below are historical." :
+    currentRun?.stages?.signoff?.status === "passed" ?
+    "Recorded engine and instance-preservation outcomes accepted. Component, application, performance and recovery acceptance retain their explicit scopes." :
+    currentRun?.componentValidationResolved ? "Native validation passed; subsequent component-owner acceptance resolved the original gate. Sign off remains a separate approval." :
+    currentRun?.upgradeContinuationResolved ? "Upgrade verified without replaying Setup. Original uncertainty is retained; run native validation next." :
+    "The selected target is a plan. Only collected post-upgrade evidence establishes the observed result.";
   const snapshot = currentRun?.previewSnapshot;
   const importedCase = isAssessmentCase(currentRun);
   const snapshotNotice = document.getElementById("run-snapshot");
@@ -1816,7 +1848,8 @@ function renderRun() {
   archive.disabled = !currentRun?.stages || lifecycleBusy || (running && !snapshot);
   archive.title = running && !snapshot ? "Live running or uncertain work cannot be archived." : "Changes history visibility only. Evidence is retained.";
   setBadge(document.getElementById("pilot-status"), recovery ?
-    "Historical run / later environment change" : currentRun?.archived ? "Archived run / evidence retained" :
+    "Historical run / later environment change" : currentRun?.closeout ? "Closed rehearsal / historical evidence" :
+    currentRun?.archived ? "Archived run / evidence retained" :
     importedCase ? "Synthetic assessment example / non-executable" :
     currentRun?.kind === "assessment-planning-v1" ? "Assessment/planning record / non-executable" :
     draft ? "Draft run / no execution" : "Recorded upgrade run",
@@ -1831,10 +1864,19 @@ function renderRun() {
   const download = document.getElementById("download-evidence");
   download.hidden = !currentRun;
   if (currentRun) download.href = `/api/runs/${encodeURIComponent(currentRun.id)}/evidence`;
+  const permalink = document.getElementById("run-permalink");
+  permalink.hidden = !currentRun;
+  if (currentRun) permalink.href = `?run=${encodeURIComponent(currentRun.id)}&stage=${encodeURIComponent(selectedStage)}${currentRun.archived ? "&archived=1" : ""}`;
+  if (window.FactoryRunOperations) window.FactoryRunOperations.render(document.getElementById("run-operations"), currentRun,
+    {api, executionEnabled: enabled, onSaved: async id => { if (currentRun?.id === id) { await refreshRun(); await loadRuns(id); } }});
   for (const button of document.querySelectorAll(".stage")) {
     const saved = currentRun?.stages?.[button.dataset.stage];
     const badge = button.querySelector("em");
-    if (saved) setBadge(badge, saved.status, saved.status);
+    if (button.dataset.stage === "validate" && currentRun?.componentValidationResolved)
+      setBadge(badge, "Accepted after review", "passed");
+    else if (button.dataset.stage === "upgrade" && currentRun?.upgradeContinuationResolved)
+      setBadge(badge, "Verified continuation", "passed");
+    else if (saved) setBadge(badge, saved.status, saved.status);
     else if (currentRun || button.dataset.stage !== "discover") setBadge(badge, "Not run");
     else renderDiscovery();
   }
@@ -1856,8 +1898,9 @@ function renderRun() {
     const order = Object.keys(stages);
     const index = order.indexOf(selectedStage);
     const previousPassed = !index || currentRun.stages?.[order[index - 1]]?.status === "passed" ||
+      (selectedStage === "validate" && currentRun.upgradeContinuationResolved === true) ||
       (selectedStage === "signoff" && currentRun.componentValidationResolved === true);
-    execution.disabled = !enabled || running || !previousPassed || Boolean(currentRun.recovery) || Boolean(snapshot) || Boolean(currentRun.archived) ||
+    execution.disabled = !enabled || running || !previousPassed || Boolean(currentRun.closeout) || Boolean(currentRun.recovery) || Boolean(snapshot) || Boolean(currentRun.archived) ||
       (stage?.status === "passed" && !(selectedStage === "validate" && currentRun.applicationTestDesign?.requiresValidation)) ||
       (["prepare", "upgrade"].includes(selectedStage) && Boolean(stage));
     if ((selectedStage === "upgrade" && currentRun.componentCoverage?.upgradeAllowed !== true) ||
@@ -1865,13 +1908,18 @@ function renderRun() {
     if (selectedStage === "upgrade" && currentRun.kind === "target-instance-upgrade-v1" &&
         currentRun.recoveryReadiness?.approved !== true) execution.disabled = true;
     if (selectedStage === "signoff" && currentRun.applicationTestDesign?.signoffAllowed === false) execution.disabled = true;
-    execution.textContent = snapshot ? "Recorded snapshot / execution disabled" : currentRun.archived ? "Archived run / restore before execution" : recovery ? "Historical run / create a new run" :
+    execution.textContent = currentRun.closeout ? "Closed rehearsal / native actions disabled" :
+      snapshot ? "Recorded snapshot / execution disabled" : currentRun.archived ? "Archived run / restore before execution" : recovery ? "Historical run / create a new run" :
       stage?.status === "running" ? "Running..." : `Run ${selectedStage === "signoff" ? "sign off" : selectedStage}`;
   }
   if (selectedStage !== "discover" || currentRun) {
     const evidence = document.getElementById("stage-evidence");
     evidence.replaceChildren();
     setBadge(document.getElementById("stage-state"), stage?.status || "Not run", stage?.status);
+    if (selectedStage === "validate" && currentRun?.componentValidationResolved)
+      setBadge(document.getElementById("stage-state"), "Accepted after owner review", "passed");
+    if (selectedStage === "upgrade" && currentRun?.upgradeContinuationResolved)
+      setBadge(document.getElementById("stage-state"), "Verified by continuation", "passed");
     if (!stage) evidence.append(element("p", importedCase ?
       `No ${selectedStage} stage was collected for this imported assessment case.` :
       "Create or select an upgrade run to collect this stage's evidence.", "inventory-caption"));
@@ -1883,10 +1931,33 @@ function renderRun() {
         "Capturing instance artifacts, integrity checks and verified backups.";
       if (selectedStage === "upgrade") progress = stage.servicing ?
         "Verifying the serviced engine and any required restart." : stage.engineSetup ?
-        "Engine Setup completed. Restarting as required and applying CU28." : "Running native SQL Server Setup.";
+        "Engine Setup completed. Restarting as required; CU servicing runs only for a patched target." : "Running native SQL Server Setup.";
       evidence.append(element("p", progress, "inventory-caption"));
     }
-    if (stage?.error) evidence.append(element("p", stage.error, "inventory-error"));
+    if (stage?.error) {
+      if (selectedStage === "upgrade" && currentRun?.upgradeContinuationResolved) {
+        const original = element("details", "", "scope-details");
+        original.append(element("summary", "Original interrupted Upgrade result (unchanged)"), element("p", stage.error));
+        evidence.append(original);
+      } else evidence.append(element("p", stage.error, "inventory-error"));
+    }
+    if (window.FactoryRunOperations) window.FactoryRunOperations.renderStageSummary(evidence, currentRun, selectedStage);
+    if (selectedStage !== "discover") {
+      const checks = stage?.checks?.filter(check => check.id !== "cold-checkpoint") || [];
+      if (checks.length > 8) {
+        const key = stageViewKey() + ":checks";
+        const unresolved = checks.filter(check => check.status !== "pass" &&
+          !(check.id === "component-test-acceptance" && currentRun?.componentValidationResolved));
+        if (!collectedViews.has(key)) collectedViews.set(key, {open: unresolved.length > 0});
+        const details = element("details", "", "scope-details native-checks");
+        details.open = collectedViews.get(key).open;
+        details.append(element("summary", `${checks.length} recorded checks / ${unresolved.length ? unresolved.length + " unresolved" :
+          currentRun?.componentValidationResolved && selectedStage === "validate" ? "native checks passed, owner gate resolved" : "all passed"}`));
+        appendChecks(details, checks, "check-");
+        details.addEventListener("toggle", () => { collectedViews.get(key).open = details.open; });
+        evidence.append(details);
+      } else appendChecks(evidence, checks, "check-");
+    }
     if (["prepare", "upgrade"].includes(selectedStage)) appendRecoveryReadiness(evidence);
     if (selectedStage === "assess" && stage) {
       if (importedCase) appendAssessmentCase(evidence);
@@ -1930,15 +2001,19 @@ function renderRun() {
         }});
       }
       if (typeof window.FactoryTelemetryEvidence?.render === "function") {
+        const key = stageViewKey() + ":telemetry";
+        const disclosure = element("details", "", "scope-details");
+        disclosure.open = collectedViews.get(key)?.open || false;
+        disclosure.append(element("summary", "Detailed workload and connection telemetry"));
+        disclosure.addEventListener("toggle", () => { collectedViews.set(key, {open: disclosure.open}); });
         const telemetry = element("section", "", "telemetry-evidence");
-        evidence.append(telemetry);
+        disclosure.append(telemetry);
+        evidence.append(disclosure);
         const latest = selectedStage === "plan" ? connectivityViews.get(currentRun?.id)?.data?.latest : undefined;
         const view = latest ? {...currentRun, connectivityEvidence: latest} : currentRun;
         window.FactoryTelemetryEvidence.render(telemetry, view, selectedStage);
       } else evidence.append(element("p", "Detailed telemetry evidence view is unavailable; collection status cannot be inferred.", "inventory-error"));
     }
-    if (selectedStage !== "discover")
-      appendChecks(evidence, stage?.checks?.filter(check => check.id !== "cold-checkpoint"), "check-");
     if (selectedStage === "discover" && stage?.details?.instances) {
       evidence.append(element("p", "Arc inventory recorded for this run", "inventory-caption"));
       appendInventory(evidence, stage.details);
@@ -2135,7 +2210,8 @@ async function loadRuns(selectedId) {
     const stopped = Object.entries(run.stages).find(([, value]) => ["blocked", "failed", "uncertain"].includes(value.status));
     const outcome = !Object.keys(run.stages).length ? "Draft / no stages recorded" : run.stages.signoff?.status === "passed" ? "Accepted" : stopped ?
       `${stopped[0]} ${stopped[1].status}` : run.stages.validate?.status === "passed" ? "Upgrade verified" : "In progress";
-    const reset = run.recovery ? " / historical / later environment change" : "";
+    const reset = run.closeout ? " / rehearsal closed / source restoration recorded" :
+      run.recovery ? " / historical / later environment change" : "";
     const canonicalCase = isAssessmentCase(run) && run.id === "synthetic-blocked-assessment";
     const label = canonicalCase ? `SYNTHETIC blocked example | ${new Date(run.created).toLocaleString()} | ${run.id.slice(0, 8)}` :
       `${run.archived ? "Archived / " : ""}${run.kind === "assessment-planning-v1" ? "Assessment/planning record / non-executable / " : ""}${isAssessmentCase(run) ? "Synthetic assessment example / non-executable / " + run.source + " / " : ""}${outcome}${reset} | ${new Date(run.created).toLocaleString()} | ${run.id.slice(0, 8)}`;
@@ -2225,9 +2301,12 @@ async function act(action) {
     return;
   }
   const approved = ["prepare", "upgrade", "signoff"].includes(action);
+  const profile = controller?.upgradeTargets?.find(target => target.targetBuild === currentRun.targetBuild);
+  const servicingCopy = profile ? profile.requiresPatch ? " followed by the selected CU" : ", without CU servicing" :
+    " with servicing determined by the recorded target";
   const messages = {
     prepare: `Prepare ${currentRun?.source || "the selected server"}: capture the baseline, verify pre-upgrade backups and stage Microsoft media? Legacy pilot preparation can stop SQL services and interrupt VM availability. This does not test a database restore.`,
-    upgrade: `Run SQL Server Setup and CU servicing on ${currentRun?.source || "the configured source"}? This replaces the SQL 2019 engine and requires an outage.`,
+    upgrade: `Upgrade ${currentRun?.source || "the configured source"} to ${sqlBuildLabel(currentRun.targetBuild)} using native SQL Server Setup${servicingCopy}? This replaces the SQL 2019 engine and requires an outage.`,
     signoff: "Accept the recorded engine and preservation outcomes? Application, performance and backup-restore acceptance remain separate."
   };
   if (approved && !window.confirm(messages[action])) return;
@@ -2247,9 +2326,9 @@ async function openNewRun(resourceIds = []) {
   choices.replaceChildren(element("legend", "Arc Database Engine instances"));
   status.textContent = "Reading actual Azure Arc engine choices...";
   create.disabled = true;
-  document.getElementById("new-run-target-build").textContent = controller?.targetBuild || "Target not configured";
   dialog.showModal();
   try {
+    populateUpgradeTargets("new-run-target-build");
     const inventory = await api("/api/discovery");
     discovery = inventory;
     const requested = new Set(resourceIds.map(id => id.toLowerCase()));
@@ -2299,6 +2378,7 @@ document.getElementById("show-archived").addEventListener("change", async () => 
 document.getElementById("plan-waves").addEventListener("click", openWavePlanner);
 document.getElementById("add-plan-wave").addEventListener("click", addPlanWave);
 document.getElementById("wave-plan-name").addEventListener("input", updateWaveSelections);
+document.getElementById("wave-plan-target").addEventListener("change", updateWaveSelections);
 document.getElementById("wave-resource-search").addEventListener("input", updateWaveSelections);
 document.getElementById("wave-plan-form").addEventListener("submit", async event => {
   event.preventDefault();
@@ -2311,7 +2391,7 @@ document.getElementById("wave-plan-form").addEventListener("submit", async event
   waveSaving = true;
   try {
     const plan = await api("/api/wave-plans", {name: document.getElementById("wave-plan-name").value.trim(),
-      targetBuild: controller.targetBuild, waves});
+      targetBuild: document.getElementById("wave-plan-target").value, waves});
     wavePlans = [plan, ...wavePlans];
     renderWavePlans();
     document.getElementById("wave-plan-dialog").close();
@@ -2331,7 +2411,7 @@ document.getElementById("new-run-form").addEventListener("submit", async event =
   try {
     const result = await api("/api/runs", {resourceIds: Array.from(
       document.querySelectorAll('#new-run-targets input:checked'), input => input.value),
-      targetBuild: controller.targetBuild});
+      targetBuild: document.getElementById("new-run-target-build").value});
     createdRuns = result.kind === "instance-upgrade-batch-v1" ? result.runs : [result];
     if (!Array.isArray(createdRuns) || !createdRuns.length || !createdRuns.every(run => run?.id))
       throw new Error("Run creation returned an invalid response. Reload run history before retrying.");
@@ -2378,12 +2458,20 @@ selectStage("discover");
   try {
     controller = await api("/api/config");
     renderKnowledge();
-    await refreshKnowledge();
+    refreshKnowledge();
     loadWavePlans();
     document.getElementById("controller-notice").textContent = controller.executionEnabled ?
-      "Live inventory and target-bound upgrade runs. Select a run and execute its stages; disruptive stages require approval." :
-      "Native execution is disabled in controller configuration. Inventory, run creation and evidence remain available; enable FACTORY_EXECUTION_ENABLED to execute stages.";
-    await loadRuns();
+      "Live Arc inventory. Target-bound runs, explicit approvals and retained evidence. Technical preview; not production qualification." :
+      "Read-only execution mode. Inventory, planning and retained evidence are available; native stages are disabled.";
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("archived") === "1") document.getElementById("show-archived").checked = true;
+    const runId = query.get("run");
+    await loadRuns(runId);
+    if (runId && document.getElementById("run-select").value === runId) {
+      currentRun = await api(`/api/runs/${encodeURIComponent(runId)}`);
+      const requestedStage = query.get("stage");
+      selectStage(Object.hasOwn(stages, requestedStage) ? requestedStage : "discover");
+    }
     renderRun();
   } catch (error) { document.getElementById("controller-notice").textContent = error.message; }
 })();

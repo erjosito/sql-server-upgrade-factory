@@ -16,9 +16,23 @@ deployment do not execute SQL changes.
 | Discovery | Public Azure, one explicitly configured subscription or management group, optionally filtered to one resource-group name. Azure Arc machine and SQL extension inventory only. |
 | Server assignment | Select 1-400 actual Engine resource IDs into independent immutable native target runs. Full Engine/machine IDs, default instance, discovery scope and collection time are retained. Historical planning records remain nonexecutable. |
 | Assessment intake | Private, append-only UTF-8 JSON originals, SHA256 and operator-declared scope. Narrow recognition of one SSMS SQL Server 2022 export format is not general compatibility certification. |
-| Planning | Read-only target references and persisted rollout waves. Waves do not execute upgrades; selected native runs use separately approved stages. |
+| Planning | Select an implemented target release/build when creating runs or rollout waves; read-only references identify unimplemented paths. Waves do not execute upgrades; selected native runs use separately approved stages. |
 | Expert | Optional customer-registered Foundry prompt agent with reviewed Markdown grounding and strict corpus/version/citation guards. No registration is shipped. |
-| Native executor | Inventory-selected Arc machines or the existing fixed disposable pilot: Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to SQL Server 2022 Developer CU28, build `16.0.4325.4`. Every target executes independently with explicit approval. |
+| Native executor | Inventory-selected Arc machines or the existing fixed disposable pilot: Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to selected SQL Server 2022 Developer RTM (`16.0.1000.6`) or CU28 (`16.0.4325.4`). Every target executes independently with explicit approval. |
+
+Choose the release/build in **New upgrade run** before assessment. RTM runs only
+the major-version installer (plus any required restart); CU28 also stages and
+executes the CU. Preparation, Plan and exact-build validation use that run's
+selected target, not a global final-build constant. RTM is for isolated workflow
+testing, not a production servicing recommendation. Existing runs remain bound
+to their original target; create a new run to choose differently.
+
+`GET /api/config` publishes `upgradeTargets`; `POST /api/runs` and
+`POST /api/wave-plans` accept a catalog `targetBuild`. Omitted run `targetBuild` values retain
+the CU28 default for compatibility. Only these implemented, fixed-media profiles
+are executable: arbitrary builds, download URLs, SQL Server 2025 execution and a
+general compatibility matrix are not implemented. Target choice never waives
+assessment, recovery, component review or operator-approval gates.
 
 No production SQL edition, named-instance execution, AG/FCI, replication
 orchestration, side-by-side migration, coordinated multi-server execution or on-premises
@@ -27,11 +41,82 @@ drivers require separate compatibility and recovery assessment. Reported
 inventory and preserved metadata are not feature-support tests. The executor's
 checks do not constitute a complete topology/support assessment.
 
-The public template has been deployed to an existing maintainer lab, where
-discovery, advisory inference and an operator-approved cold snapshot reset were
-verified. This is not independent customer qualification or a completed
-end-to-end SQL Server 2022 CU28 rehearsal. Offline tests do not establish native
-Setup success, customer backup-restore success or production operational readiness.
+The public template has been deployed to an existing maintainer lab. On
+2026-12-15, protected pilot run `0d15d7a90c2344d6a5cecce4c06268c7` completed
+Discover, Assess, Plan, Prepare, Upgrade and Signoff for SQL Server 2019 Developer
+`15.0.4455.2` to SQL Server 2022 Developer RTM `16.0.1000.6`, including a verified
+restart and no CU execution. Validate passed every native exact-build,
+preservation, fixture, integrity and transaction check. Its component-acceptance
+gate initially blocked; real scoped tests and recorded acceptance bound to the
+exact pre/post inventories subsequently resolved that gate and enabled Signoff.
+This is an isolated RTM workflow rehearsal, not independent customer qualification,
+a completed CU28 rehearsal or production operational readiness.
+
+Protected pilot attempts captured checksum/VERIFYONLY-verified database backups,
+signed media and cold checkpoints. Early failures involved private evidence
+transport and Arc command deletion sequencing. Later retries actually installed
+SQL Server 2022 RTM (`16.0.1000.6`); Setup independently reported success with
+reboot required (`3010`), but its wrapper timed out before recording evidence.
+Postmortem found Windows PowerShell 5.1 expanding log strings into provider
+metadata during JSON serialization. Installer waiting and plain-text evidence
+handling now have Windows PowerShell regression coverage.
+The next RTM attempt successfully recorded Setup's `3010` result and requested
+the restart, but post-reboot Arc command deletion took roughly nine minutes and
+exceeded the previous five-minute cleanup bound. Cleanup now waits up to fifteen
+minutes without replaying DELETE or starting another guest command. This is an
+upper bound, not a fixed delay: polling occurs every five seconds and stops as
+soon as absence is confirmed. Exhaustion still retains uncertainty and the
+machine lock; the visible error preserves its credential-redacted underlying
+cause. The subsequent protected run completed Upgrade through this cleanup path.
+
+The complete CU28 upgrade remains unverified. Historical uncertainties are
+retained, with immutable reconciliation audits only after discarding each
+upgraded guest and verifying a full SQL 2019 disk reset; Setup is never replayed
+on a partially upgraded instance. After successful Signoff, the untouched
+original OS disk and the VM's initial deallocated state were restored and
+verified, preserving ReadWrite/Detach disk options, no data disks, and Trusted
+Launch with Secure Boot/vTPM. Four task-created working disks and six protection
+snapshots/checkpoints were then deleted after ownership checks; the affected runs
+were archived to prevent execution against retired recovery assets. Historical
+app records and private evidence remain. This final restoration used the
+original disk, not the app's automatic recovery action or a database restore.
+The simulation's Compute guest agent intentionally remains disabled/stopped.
+
+Scoped component tests exercised an empty SSIS package, authenticated SSAS
+catalog discovery, Full-Text population/query, local OLE DB/ODBC queries and a
+SQL Agent maintenance job including its PowerShell step. Disabled external
+scripts and absent replication topology were verified as unused, not runtime
+or topology certifications. These checks do not certify customer packages,
+models, R/Python runtimes, off-host integrations or production workloads.
+
+### Reviewing a rehearsal
+
+The workspace puts collected outcomes first. The estate view identifies Arc
+inventory and its collection scope; the run summary separates the source
+baseline, immutable selected target and observed upgraded build. Native checks,
+component acceptance, application tests, database performance and backup recovery
+are displayed separately. Missing workload evidence stays unassessed or
+inconclusive, not green because Setup succeeded. Advisory, rollout planning and
+raw records unfold on demand.
+
+Use **Show archived** to find the accepted RTM rehearsal. **Run options > Link to
+this view** retains the run, selected stage and archive visibility without
+executing anything. A walkthrough can start with Discover and Arc feature
+configuration, then show Prepare's backup boundary, Upgrade's native installer
+and restart evidence, Validate's resolved owner gate and Signoff's exact scope.
+The source was subsequently restored: historical upgraded builds must not be
+presented as its current engine. Do not boot or upgrade the restored source
+merely to review this evidence.
+
+The evidence-first workspace, durable execution journal, verification-only
+continuation and immutable rehearsal closeout were deployed to the maintainer
+app on 2026-12-15; App Service reported `RuntimeSuccessful`.
+The accepted rehearsal now has an operator-declared closeout bound to freshly
+fingerprinted source-restoration and ten-asset retirement records. Desktop and
+mobile review used the deployed app without submitting guest work. Narrow
+continuation failure cases have offline coverage; no new live crash/reboot or
+general recovery qualification is claimed. Production reconciliation and
+controller evidence-lifecycle requirements remain open in #7 and #9.
 
 ## Local read-only setup
 
@@ -161,7 +246,9 @@ Required customer-managed prerequisites:
   must be deliberate. Resource Graph never elevates the identity's visibility.
 - Keep state storage access restricted and backed up. Retain the journal and
   uploaded originals according to customer policy. Configure retention and
-  legal/privacy handling outside this app.
+  legal/privacy handling outside this app. The private execution-control table
+  contains retained lease capabilities; protect database copies accordingly.
+  These capabilities are never included in the UI or evidence export.
 
 Packaging alone makes no Azure calls:
 
@@ -195,6 +282,11 @@ It forces `FACTORY_EXECUTION_ENABLED`, `FACTORY_LAB_ENABLED` and
 `FACTORY_EXAMPLES_ENABLED` to `false` on each deployment. Inspect the existing
 controller and remote jobs before any deployment or restart. Never interrupt
 active or uncertain work for an application update.
+ZIP deployment already replaces the application container; avoid a redundant
+restart immediately afterward. Wait for requested container replacements to
+settle before submitting stages. A successful health response can still come
+from a draining instance while another instance initializes interrupted-job
+protection against the shared state database.
 
 ## Selected-target native API
 
@@ -287,12 +379,19 @@ fixed PowerShell, not a sandbox: local Windows administration, SQL `sysadmin`,
 Setup rights, permitted media downloads and Microsoft license acceptance are
 separate prerequisites. Developer media is non-production only. The app does
 not assume Software Assurance, Azure Hybrid Benefit or PAYG entitlements.
+Expanded fixed guest scripts are gzip-compressed into an inline PowerShell
+bootstrap when needed to keep the transmitted script below 28 KiB. The guest
+expands it in memory; evidence URLs remain protected parameters, not script
+text. Scripts still exceeding that bound are rejected before submission.
 
 The native Prepare path also needs scoped VM read/start/deallocate/restart/write,
 instanceView and Compute operation reads, plus disk/snapshot read/write within
 the dedicated disposable RG. These are powerful lab-only rights, never required
 for estate discovery. Its cold checkpoint supports OS-disk-only SQL state and
 requires SQL stop plus VM deallocation. It is not a customer backup strategy.
+If quiesce fails with a proven-terminal guest result, Prepare attempts to resume
+SQL services without creating a checkpoint. An uncertain quiesce is not replayed
+or followed by a competing guest command.
 
 Use a private `factory-evidence` Blob container, disable anonymous access,
 shared keys and public storage networking, and arrange private endpoint/DNS and
@@ -304,12 +403,96 @@ Native storage access needs Blob data write/read, lease operations and
 of container-scoped Blob Data Contributor and account-scoped Blob Delegator.
 Guest uploads use short-lived write/create-only user-delegation SAS protected
 parameters. SAS and raw credentials must not appear in UI/logs.
+Evidence uploads use fresh connections, a 30-second request timeout and at most
+three attempts for transport interruptions, throttling or transient HTTP
+failures. Authorization and other permanent HTTP failures do not retry.
+Conditional writes prevent overwriting evidence; exhausted uploads report only
+HTTP/transport status and attempt count, never the protected URL.
 
 Keep the existing per-controller journal, global job guards, infinite Blob
 execution lease, digest checks, no-overwrite evidence writes and explicit
 Prepare/Upgrade/signoff approvals. Uncertain remote work remains blocked.
+Running jobs still serialize the entire controller. An uncertain native job
+blocks new native stages on the same full Arc machine identity (including
+selected-target/pilot aliases); it does not block a provably different native
+machine. Unknown or invalid identities remain globally blocking. This does not
+clear the historical job, release its machine lease or permit its replay.
+Optional application/regression/connectivity workflows retain their more
+conservative global stable-boundary checks.
 Never delete the journal, break a lease or replay Setup to clear a dashboard.
 Inspect exact Arc commands, guest processes and Compute operations first.
+After a terminal Arc command, the controller waits up to fifteen minutes for its
+deletion to return 404 before continuing. An accepted DELETE is not completed
+cleanup; a deletion that remains pending blocks further guest execution.
+Read-only ARM requests, including Compute operation-status polling, make at most
+four attempts for connection/timeouts and HTTP 408/429/500/502/503/504 failures.
+Authorization/not-found errors and all ARM mutations are never automatically
+retried; an exhausted read remains an explicit failure.
+SQL Setup and CU servicing wait for the installer process's own exit and retain
+its exit code, not for long-lived descendants that can survive a successful
+installation. Reboot-required exits remain explicit controller reboot gates.
+Setup summaries are read as plain .NET strings so Windows PowerShell 5.1 cannot
+expand filesystem/provider metadata into the evidence JSON. Guest regression
+tests run under Windows PowerShell on Windows to cover that serialization.
+The existing Arc-managed on-premises simulation intentionally keeps
+`WindowsAzureGuestAgent` disabled/stopped; do not enable it to shorten Compute
+operations or use its extension channel to work around Arc execution.
+
+### Durable phases, bounded continuation and closeout
+
+New native jobs append command dispatch, acceptance, terminal wrapper state,
+digest-verified private evidence and confirmed command removal to SQLite.
+Verified guest results are persisted **before** waiting for Arc deletion, so a
+cleanup timeout cannot discard a successful native installer result. Setup/CU
+exit codes remain distinct from the Run Command wrapper's exit. The UI shows
+the last proven controller observation, not an invented progress percentage.
+Historical runs without this journal say so; their timelines are not fabricated.
+
+`POST /api/runs/<id>/upgrade-continuation` is a deliberately narrow
+**verification-only** path for an uncertain Upgrade whose selected installers
+already have successful, digest-verified journal results and an exact retained
+lease identity. It requires `approved: true`, `actor`, `changeReference` and
+`reason`. Under the single-controller job guard it renews only that original
+lease, verifies its run/job owner, removes only succeeded commands with verified
+owned evidence, and collects fresh read-only diagnostics and readiness. It
+requires no installers running, both SQL services running, exact target build,
+no pending restart and proof of every required reboot. The disposable pilot must
+still have the exact OS disk recorded at preparation; a restored or swapped
+guest cannot inherit old installer evidence. It never runs Setup,
+installs a missing CU, requests a missing reboot, starts services or breaks a
+lease. Missing proof, a foreign/active command, changed ownership or a failed
+probe leaves uncertainty and the lease in place. A failed intervention is not
+automatically retried.
+
+Successful verification appends an attributed intervention and permits a
+separate native Validate; the original uncertain stage, job and error remain
+unchanged. Only that exact reconciled job stops blocking subsequent work.
+Comparison windows begin at the later verification boundary. Other uncertain
+work remains blocking. Actor attribution is **operator-declared under the shared
+operator account**, not independently authenticated human identity. Legacy
+uncertainties without captured control identity require manual investigation.
+Offline failure tests do not qualify general crash recovery or production
+reconciliation; issue #7 remains a production gate.
+
+`POST /api/runs/<id>/closeout`, also available in execution history, records an
+immutable operator attestation of source restoration and recovery-asset
+retirement. In addition to approval/attribution, it requires
+`restorationMethod`, `restorationEvidence`, `restorationSha256`, `assetsEvidence`
+and `assetsSha256`. These are secret-safe references and SHA256 fingerprints of
+retained evidence, **not app-verified restoration or resource deletion**.
+Unresolved work cannot be closed out. Closeout permanently prevents native
+actions and live collection for that run, even after unarchiving; it is not
+production backup-restore acceptance. Archive alone still only changes history
+visibility.
+
+Run GETs include a bounded 200-observation execution view; the UI presents the
+latest 30 and states omissions. The private evidence download retains all
+controller jobs, complete execution observations including verified guest
+results, interventions and current component/regression/application/assessment
+views. It excludes lease capabilities. It is **not** a controller-state backup,
+a complete sidecar database export or a copy of every private Blob/uploaded
+original. References retain their original storage and retention requirements;
+full recovery, portability and retention qualification remain open in issue #9.
 
 Customer recovery is a separately approved DBA rebuild/restore of pre-upgrade
 backups onto an original-version-compatible instance. VERIFYONLY is not a

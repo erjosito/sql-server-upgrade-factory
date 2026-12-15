@@ -26,7 +26,7 @@ ROW_FIELDS = (
 
 
 def _eligibility(run):
-    if run.get("archived") or "previewSnapshot" in run or run.get("readOnly"):
+    if run.get("archived") or run.get("closeout") or "previewSnapshot" in run or run.get("readOnly"):
         return "Archived or imported read-only records cannot capture live connectivity."
     if run.get("kind") != KIND or run.get("source") != SOURCE:
         return "Live connectivity is restricted to the fixed, ownership-checked pilot."
@@ -40,15 +40,19 @@ def _eligibility(run):
 
 
 def _busy(db):
-    if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','uncertain') LIMIT 1").fetchone():
+    from execution_audit import unsettled_jobs, upgrade_resolved
+    if unsettled_jobs(db):
         return True
-    return bool(db.execute("""
-        SELECT 1 FROM runs r, json_each(r.data,'$.stages') s
-        WHERE json_extract(s.value,'$.status') IN ('running','uncertain')
-        UNION ALL
-        SELECT 1 FROM runs r WHERE json_extract(r.data,'$.recovery.status') IN ('running','uncertain')
-        LIMIT 1
-    """).fetchone())
+    for row in db.execute("""SELECT data FROM runs WHERE EXISTS
+            (SELECT 1 FROM json_each(data,'$.stages') s
+             WHERE json_extract(s.value,'$.status') IN ('running','uncertain'))
+            OR json_extract(data,'$.recovery.status') IN ('running','uncertain')"""):
+        run = json.loads(row["data"])
+        if run.get("recovery", {}).get("status") in ("running", "uncertain") or any(
+                stage.get("status") in ("running", "uncertain") and not (key == "upgrade" and upgrade_resolved(run))
+                for key, stage in run.get("stages", {}).items()):
+            return True
+    return False
 
 
 def _instant(value):
@@ -61,7 +65,8 @@ def _instant(value):
 
 def _relation(run, captured):
     instant = _instant(captured)
-    upgrade = run.get("stages", {}).get("upgrade", {})
+    from execution_audit import effective_upgrade
+    upgrade = effective_upgrade(run)
     finished, started = _instant(upgrade.get("finished")), _instant(upgrade.get("started"))
     if instant and finished and upgrade.get("status") == "passed" and instant >= finished:
         return "post_upgrade"

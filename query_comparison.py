@@ -45,7 +45,8 @@ def _guid(value):
 
 def post_upgrade_start(run):
     """Only recorded successful target-build evidence establishes the cutover boundary."""
-    upgrade = run.get("stages", {}).get("upgrade", {})
+    from execution_audit import effective_upgrade
+    upgrade = effective_upgrade(run)
     observed = upgrade.get("details", {}).get("observed", {})
     started, finished = _time(upgrade.get("started")), _time(upgrade.get("finished"))
     targets = run.get("targets")
@@ -149,7 +150,8 @@ def compare_query_store(run):
     boundary = post_upgrade_start(run)
     if not boundary:
         return reject("Successful in-place Upgrade completion and observed target build are not proven.")
-    upgrade = run["stages"]["upgrade"]
+    from execution_audit import effective_upgrade
+    upgrade = effective_upgrade(run)
     result["upgradeStartedUtc"], result["upgradeCompletedUtc"] = upgrade["started"], boundary
     for snapshot, purpose in ((before, "prepare_baseline"), (after, "post_upgrade")):
         if (snapshot.get("schemaVersion") != 2 or snapshot.get("windowPolicy") != POLICY

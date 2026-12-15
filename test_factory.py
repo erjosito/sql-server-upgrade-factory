@@ -2,6 +2,7 @@ import json
 import hashlib
 import tempfile
 import unittest
+import requests
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -16,6 +17,43 @@ from engine_factory import Factory, SOURCE, STAGES, Store, TARGET_BUILD, Uncerta
 class FakeAzure:
     def __init__(self):
         self.calls = []
+
+
+class AzureReadTests(unittest.TestCase):
+    def test_arm_retries_transient_reads_but_never_mutations(self):
+        azure = Azure()
+        azure.credential = Mock()
+        azure.credential.get_token.return_value.token = "unit-test-token"
+        azure.http = Mock()
+        failure = requests.Response()
+        failure.status_code = 503
+        failure.raw = Mock()
+        success = Mock(content=b"{}")
+        success.json.return_value = {"statuses": []}
+        azure.http.request.side_effect = [failure, requests.Timeout(), success]
+        with patch("factory.time.sleep"):
+            self.assertEqual(azure.arm("GET", "/test"), {"statuses": []})
+        self.assertEqual(azure.http.request.call_count, 3)
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            azure.http.request.reset_mock(side_effect=True)
+            azure.http.request.return_value = failure
+            with self.assertRaises(requests.HTTPError):
+                azure.arm(method, "/test", {})
+            azure.http.request.assert_called_once()
+
+    def test_arm_read_exhaustion_and_permanent_failures_remain_errors(self):
+        azure = Azure()
+        azure.credential = Mock()
+        azure.http = Mock()
+        for status, attempts in ((503, 4), (403, 1), (404, 1)):
+            failure = requests.Response()
+            failure.status_code = status
+            failure.raw = Mock()
+            azure.http.request.reset_mock(side_effect=True)
+            azure.http.request.return_value = failure
+            with patch("factory.time.sleep"), self.assertRaises(requests.HTTPError):
+                azure.arm("GET", "/test")
+            self.assertEqual(azure.http.request.call_count, attempts)
 
 
 class FactoryTests(unittest.TestCase):
@@ -201,6 +239,11 @@ class FactoryTests(unittest.TestCase):
             response = client.post("/api/runs", json=supported, headers=headers)
             self.assertEqual(response.status_code, 201)
             self.assertEqual(response.json["source"], SOURCE)
+            rtm = client.post("/api/runs", json={"targetBuild": "16.0.1000.6"}, headers=headers)
+            self.assertEqual(rtm.status_code, 201)
+            self.assertEqual(rtm.json["targetBuild"], "16.0.1000.6")
+            catalog = client.get("/api/config").json["upgradeTargets"]
+            self.assertEqual({item["targetBuild"] for item in catalog}, {TARGET_BUILD, "16.0.1000.6"})
             self.assertEqual(client.post("/api/runs", headers=headers).status_code, 201)
             for invalid in ([], None, {"extra": "value"}, {"targets": []},
                             {"targets": [{"server": "other", "instance": "MSSQLSERVER"}]},
@@ -213,7 +256,8 @@ class FactoryTests(unittest.TestCase):
                                            content_type="application/json", headers=headers)
                     self.assertEqual(response.status_code, 409, response.json)
                     if isinstance(invalid, dict) and ("targets" in invalid or "targetBuild" in invalid):
-                        self.assertIn("Demo restriction", response.json["error"])
+                        self.assertIn("Unsupported target" if invalid.get("targetBuild") == "unsupported" else
+                                      "Demo restriction", response.json["error"])
         finally:
             app.extensions["factory"].pool.shutdown()
 
@@ -279,6 +323,9 @@ class FactoryTests(unittest.TestCase):
                 stored = json.loads(db.execute("SELECT data FROM wave_plans WHERE id=?", (plan["id"],)).fetchone()["data"])
             self.assertEqual(stored, plan)
             self.azure.discover.assert_called_once()
+            rtm = client.post("/api/wave-plans", json={**body, "targetBuild": "16.0.1000.6"}, headers=headers)
+            self.assertEqual(rtm.status_code, 201)
+            self.assertEqual(rtm.json["targetBuild"], "16.0.1000.6")
             for invalid in (
                     {**body, "waves": [{"name": "Unknown", "resourceIds": ["/invented"]}]},
                     {**body, "waves": [{"name": "Repeated", "resourceIds": ["/actual/engine-one", "/ACTUAL/ENGINE-ONE"]}]},
@@ -296,7 +343,12 @@ class FactoryTests(unittest.TestCase):
                 response = client.post("/api/wave-plans", json=body, headers=headers)
                 self.assertEqual(response.status_code, 409)
                 self.assertIn("Downgrade", response.json["error"])
-            self.assertEqual(client.get("/api/wave-plans").json["plans"], [plan])
+            self.azure.discover.return_value = {"collectedAt": "fresh-time", "instances": [
+                {"id": "/actual/engine-one", "reportedPatch": TARGET_BUILD}, inventory["instances"][1]]}
+            response = client.post("/api/wave-plans", json={**body, "targetBuild": "16.0.1000.6"}, headers=headers)
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("Downgrade", response.json["error"])
+            self.assertEqual({row["id"] for row in client.get("/api/wave-plans").json["plans"]}, {plan["id"], rtm.json["id"]})
         finally:
             app.extensions["factory"].pool.shutdown()
 
@@ -510,9 +562,14 @@ class FactoryTests(unittest.TestCase):
             for candidate in data["candidates"]:
                 self.assertLessEqual(set(candidate["knowledgeIds"]), allowed)
                 if candidate["id"] != data["selectedCandidateId"]:
-                    self.assertFalse(candidate["executionAvailable"])
                     self.assertEqual(candidate["eligibility"]["targetSpecificAssessment"], "required")
-                    self.assertNotIn("targetBuild", candidate)
+                    if candidate.get("targetBuild") == "16.0.1000.6":
+                        self.assertTrue(candidate["executionAvailable"])
+                        self.assertFalse(candidate["requiresPatch"])
+                        self.assertTrue(candidate["warning"])
+                    else:
+                        self.assertFalse(candidate["executionAvailable"])
+                        self.assertNotIn("targetBuild", candidate)
             self.assertEqual(self.store.get(run["id"]), run)
             self.assertEqual(self.azure.calls, [])
         finally:

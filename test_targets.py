@@ -178,9 +178,11 @@ class TargetTests(unittest.TestCase):
                     names.append(container.get_blob_client.call_args.args[0])
             self.assertNotEqual(*names)
             blob.acquire_lease.return_value.release.reset_mock()
-            with self.assertRaises(UncertainExecution):
+            with self.assertRaises(UncertainExecution) as raised:
                 with azure.execution_lock(self.runs[1]["id"], assignment(self.runs[1])):
-                    raise UncertainExecution("Lost remote state")
+                    raise UncertainExecution("Lost remote state: https://example.invalid/evidence?sig=private")
+            self.assertIn("Lost remote state", str(raised.exception))
+            self.assertNotIn("sig=private", str(raised.exception))
             blob.acquire_lease.return_value.release.assert_not_called()
 
     def test_active_remote_command_blocks_before_any_mutation_or_storage(self):
@@ -212,6 +214,15 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json["kind"], "instance-upgrade-batch-v1")
         self.assertEqual(len(response.json["runs"]), 2)
+        selected_rtm = client.post("/api/runs", json={"resourceIds": ids, "targetBuild": "16.0.1000.6"},
+                                   auth=auth, headers=headers)
+        self.assertEqual(selected_rtm.status_code, 201)
+        self.assertTrue(all(row["targetBuild"] == "16.0.1000.6" for row in selected_rtm.json["runs"]))
+        for build in ("17.0.1000.7", "16.0.9999.1", None, {}):
+            with self.subTest(build=build), patch.object(azure, "discover", side_effect=AssertionError("Reject first")):
+                rejected = client.post("/api/runs", json={"resourceIds": ids, "targetBuild": build},
+                                       auth=auth, headers=headers)
+                self.assertEqual(rejected.status_code, 409)
         single = client.post("/api/runs", json={"resourceIds": ids[:1]}, auth=auth, headers=headers).json
         self.assertEqual(single["kind"], TARGET_KIND)
         result = client.post(f"/api/runs/{single['id']}/actions/discover", json={}, auth=auth, headers=headers)
@@ -225,6 +236,7 @@ class TargetTests(unittest.TestCase):
         azure = Azure()
         azure.execution_target = Mock(return_value=(target, {"location": "westus2"}))
         azure.owned = Mock(side_effect=AssertionError("pilot fallback"))
+        azure.remove_guest_command = Mock()
         payload = json.dumps({"target": target, "runId": run["id"], "major": 15}).encode()
         storage = Mock()
         container = storage.return_value.get_container_client.return_value
@@ -242,7 +254,13 @@ class TargetTests(unittest.TestCase):
         put = next(call for call in azure.arm.call_args_list if call.args[0] == "PUT")
         self.assertTrue(put.args[1].startswith("https://management.azure.com" + target["serverResourceId"] + "/runCommands/"))
         self.assertEqual(put.args[2]["location"], "westus2")
+        azure.remove_guest_command.assert_called_once_with(put.args[1])
         script = put.args[2]["properties"]["source"]["script"]
+        import base64
+        import gzip
+        self.assertLessEqual(len(script.encode("utf-8")), 28 * 1024)
+        payload = script.split("FromBase64String('", 1)[1].split("')", 1)[0]
+        script = gzip.decompress(base64.b64decode(payload)).decode("utf-8")
         self.assertIn(target["resourceId"], script)
         self.assertIn(target["serverResourceId"], script)
         self.assertIn("$selectedTarget = 'true'", script)

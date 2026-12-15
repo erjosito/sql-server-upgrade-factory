@@ -219,7 +219,7 @@ class ApplicationTests:
 
     @staticmethod
     def _guard(run):
-        if (run.get("archived") or run.get("readOnly") or "previewSnapshot" in run or run.get("recovery")
+        if (run.get("archived") or run.get("closeout") or run.get("readOnly") or "previewSnapshot" in run or run.get("recovery")
                 or run.get("stages", {}).get("signoff", {}).get("status") == "passed"
                 or run.get("kind") not in ("instance-upgrade-v1", "target-instance-upgrade-v1", "assessment-planning-v1")):
             raise GateError("Historical, imported or unsupported runs cannot append application test records.")
@@ -230,7 +230,8 @@ class ApplicationTests:
 
     @staticmethod
     def _stable(db):
-        if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','uncertain') LIMIT 1").fetchone():
+        from execution_audit import unsettled_jobs
+        if unsettled_jobs(db):
             raise GateError("Controller work is running or uncertain; wait for a stable boundary.")
 
     @staticmethod
@@ -377,7 +378,7 @@ class ApplicationTests:
             except GateError:
                 current_inputs = None
             if (not latest or latest["id"] != approval["id"] or run_binding(current) != run_binding(run)
-                    or current.get("archived") or current.get("recovery")
+                    or current.get("archived") or current.get("closeout") or current.get("recovery")
                     or current_inputs != approval["inputs"]):
                 result = {"status": "blocked", "cases": [], "reason": "Run, source, endpoint or approval changed during validation."}
             return self._append(db, "application_results", run_id, {

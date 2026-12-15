@@ -90,7 +90,8 @@ def window(run, stage):
     else:
         start = _date(recorded.get("started") or recorded.get("finished"))
         purpose = "Recorded stage observation, not proof of successful upgrade"
-        upgrade = run.get("stages", {}).get("upgrade", {})
+        from execution_audit import effective_upgrade
+        upgrade = effective_upgrade(run)
         if stage in ("validate", "signoff") and upgrade.get("status") == "passed":
             start = _date(upgrade.get("finished"))
             purpose = "Post-upgrade host observation through recorded stage finish, not application acceptance"
@@ -103,7 +104,7 @@ def window(run, stage):
 
 
 def _reason(run):
-    if run.get("archived") or "previewSnapshot" in run or run.get("recovery") or run.get("readOnly"):
+    if run.get("archived") or run.get("closeout") or "previewSnapshot" in run or run.get("recovery") or run.get("readOnly"):
         return "Archived, imported or reset records cannot collect live monitoring evidence."
     if run.get("kind") not in ("instance-upgrade-v1", "target-instance-upgrade-v1", "assessment-planning-v1"):
         return "This record has no supported immutable monitoring target."

@@ -41,7 +41,7 @@ def target_runs(inventory, resource_ids, target_build):
                   "server": host, "instance": "MSSQLSERVER"}
         runs.append({"id": uuid.uuid4().hex, "kind": TARGET_KIND, "created": now(), "source": host,
                      "targets": [target], "targetBuild": target_build, "stages": {}, "analysis": {},
-                     "scope": "Selected standalone SQL 2019 Developer default instance to pinned SQL 2022 Developer; manual backup recovery",
+                     "scope": "Selected standalone SQL 2019 Developer default instance to chosen SQL 2022 Developer build; manual backup recovery",
                      "selection": {"immutable": True, "inventoryCollectedAt": inventory["collectedAt"],
                                    "scope": copy.deepcopy(inventory["scope"]), "paginationComplete": True}})
     return runs

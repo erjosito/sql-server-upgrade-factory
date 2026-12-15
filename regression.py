@@ -49,11 +49,14 @@ def validate_profile(profile):
 
 
 def evidence_bundle(run):
-    upgrade = run.get("stages", {}).get("upgrade", {})
+    from execution_audit import effective_upgrade
+    upgrade = effective_upgrade(run)
     return {
         "run": {key: run.get(key) for key in ("id", "kind", "source", "targets", "targetBuild", "recovery")},
         "sourceBuild": (run.get("baseline") or {}).get("version"),
-        "upgrade": {key: upgrade.get(key) for key in ("status", "started", "finished")},
+        "upgrade": {key: upgrade.get(key) for key in
+                    (("status", "started", "finished", "continuationId") if upgrade.get("continuationId") else
+                     ("status", "started", "finished"))},
         "observedTargetBuild": upgrade.get("details", {}).get("observed", {}).get("version"),
         "before": (run.get("baseline") or {}).get("queryStoreEvidence"),
         "after": run.get("stages", {}).get("validate", {}).get("details", {}).get("queryStoreEvidence"),
@@ -161,7 +164,7 @@ class Regression:
 
     @staticmethod
     def _reason(run):
-        if run.get("archived") or run.get("readOnly") or "previewSnapshot" in run or run.get("recovery"):
+        if run.get("archived") or run.get("closeout") or run.get("readOnly") or "previewSnapshot" in run or run.get("recovery"):
             return "Archived, imported, read-only or reset records cannot append regression records."
         if run.get("kind") not in ("instance-upgrade-v1", "target-instance-upgrade-v1", "assessment-planning-v1"):
             return "This run kind does not support regression records."
@@ -169,7 +172,8 @@ class Regression:
 
     @staticmethod
     def _busy(db):
-        return bool(db.execute("SELECT 1 FROM jobs WHERE status IN ('running','uncertain') LIMIT 1").fetchone())
+        from execution_audit import unsettled_jobs
+        return bool(unsettled_jobs(db))
 
     @staticmethod
     def _policies(db, run_id):

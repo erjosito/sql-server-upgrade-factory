@@ -49,7 +49,10 @@ function sourceBetween(source, start, end) {
     services: [], paginationComplete: true, collectedAt: "2000-01-01T00:00:00Z"};
   const calls = [];
   const context = vm.createContext({
-    controller: {executionEnabled: false, targetBuild: "16.0.4325.4"},
+    controller: {executionEnabled: false, targetBuild: "16.0.4325.4", upgradeTargets: [
+      {label: "SQL Server 2022 RTM", targetBuild: "16.0.1000.6", requiresPatch: false, warning: "Isolated tests only"},
+      {label: "SQL Server 2022 CU28", targetBuild: "16.0.4325.4", requiresPatch: true}
+    ]},
     currentRun: undefined,
     discovery: {instances: []},
     discoveryScopes: new Map(),
@@ -70,6 +73,7 @@ function sourceBetween(source, start, end) {
   });
   vm.runInContext(sourceBetween(source, "function physicalLocation(", "async function refreshDiscovery("), context);
   vm.runInContext(sourceBetween(source, "function scopedInventory(", "function renderDiscovery("), context);
+  vm.runInContext(sourceBetween(source, "function populateUpgradeTargets(", "function updateWaveSelections("), context);
   vm.runInContext(sourceBetween(source, "async function openNewRun(", 'document.getElementById("new-run").addEventListener'), context);
   vm.runInContext(sourceBetween(source, 'document.getElementById("new-run-form").addEventListener("submit"',
     'document.getElementById("run-select").addEventListener'), context);
@@ -88,11 +92,13 @@ function sourceBetween(source, start, end) {
     input.listeners.change();
   }
   assert.equal(get("create-run").disabled, false);
+  assert.equal(get("new-run-target-build").children.length, 2);
+  get("new-run-target-build").value = "16.0.1000.6";
   await get("new-run-form").listeners.submit({preventDefault() {}});
   const submitted = JSON.parse(JSON.stringify(calls.at(-1)));
   assert.equal(submitted.route, "/api/runs");
   assert.deepEqual(submitted.body.resourceIds, instances.map(item => item.id));
-  assert.equal(submitted.body.targetBuild, "16.0.4325.4");
+  assert.equal(submitted.body.targetBuild, "16.0.1000.6", "Submit the chosen target, not the controller default");
   assert.equal(get("new-run-dialog").open, false);
   assert.match(get("run-feedback").textContent, /Upgrade run created/);
   context.api = async (route, body) => {

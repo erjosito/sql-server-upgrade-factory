@@ -31,6 +31,8 @@ from component_coverage import register_components, validation_resolved
 from knowledge_base import register_knowledge
 from monitoring import register_monitoring
 from arc_features import ArcFeatures
+from upgrade_profiles import target_catalog, target_profile
+from execution_audit import upgrade_resolved
 
 
 def create_app(store=None, azure=None):
@@ -131,6 +133,7 @@ def create_app(store=None, azure=None):
     @app.get("/api/config")
     def configuration():
         return jsonify(executionEnabled=execution_enabled, source=SOURCE, stages=STAGES, targetBuild=TARGET_BUILD,
+                       upgradeTargets=target_catalog(),
                        discoveryScope=discovery_scope(),
                        executorMachineResourceId=f"/subscriptions/{SUBSCRIPTION}{ARC_PATH}" if SOURCE else None,
                        knowledgeDocuments=knowledge_pack()["documents"])
@@ -152,8 +155,9 @@ def create_app(store=None, azure=None):
             raise GateError("Supply name, targetBuild and waves in a JSON object.")
         def valid_name(value):
             return isinstance(value, str) and 1 <= len(value.strip()) <= 80
-        if not valid_name(body["name"]) or body["targetBuild"] != TARGET_BUILD:
-            raise GateError("A plan name of 1 to 80 characters and the configured target build are required.")
+        if not valid_name(body["name"]):
+            raise GateError("A plan name of 1 to 80 characters is required.")
+        profile = target_profile(body["targetBuild"])
         waves = body["waves"]
         if not isinstance(waves, list) or not 1 <= len(waves) <= 20:
             raise GateError("A planning-only plan requires 1 to 20 named waves.")
@@ -180,7 +184,7 @@ def create_app(store=None, azure=None):
         inventory = factory.azure.discover()
         engines = {item["id"].casefold(): item for item in inventory["instances"]}
         resolved = []
-        target_major = int(TARGET_BUILD.split(".")[0])
+        target_major = int(profile["targetBuild"].split(".")[0])
         for wave in waves:
             targets = []
             for resource_id in wave["resourceIds"]:
@@ -190,6 +194,9 @@ def create_app(store=None, azure=None):
                 for field in ("reportedVersion", "reportedPatch", "version"):
                     value = str(item.get(field) or "")
                     build = re.match(r"^\s*(\d{1,2})(?:\.|$)", value)
+                    exact_build = re.fullmatch(r"\s*(\d{1,2}\.\d+\.\d+\.\d+)\s*", value)
+                    if exact_build and tuple(map(int, exact_build.group(1).split("."))) > tuple(map(int, profile["targetBuild"].split("."))):
+                        raise GateError("Downgrade planning is not supported: a selected source build is newer than the target.")
                     year = re.search(r"\b(2012|2014|2016|2017|2019|2022|2025)\b", value)
                     major = int(build.group(1)) if build else (
                         {"2012": 11, "2014": 12, "2016": 13, "2017": 14, "2019": 15,
@@ -198,7 +205,7 @@ def create_app(store=None, azure=None):
                         raise GateError("Downgrade planning is not supported: a selected source is newer than the target.")
                 targets.append(item)
             resolved.append({"name": wave["name"].strip(), "targets": targets})
-        plan = {"id": uuid.uuid4().hex, "name": body["name"].strip(), "targetBuild": TARGET_BUILD,
+        plan = {"id": uuid.uuid4().hex, "name": body["name"].strip(), "targetBuild": profile["targetBuild"],
                 "waves": resolved, "status": "planning-only", "createdAt": now(),
                 "inventoryCollectedAt": inventory["collectedAt"]}
         store.save_wave_plan(plan)
@@ -208,18 +215,19 @@ def create_app(store=None, azure=None):
     def create_run():
         body = request.get_json() if request.get_data() else {}
         if isinstance(body, dict) and "resourceIds" in body:
-            if set(body) - {"resourceIds", "targetBuild"} or body.get("targetBuild", TARGET_BUILD) != TARGET_BUILD:
-                raise GateError("Supply selected resourceIds and the configured targetBuild only.")
-            created = store.create_targets(factory.azure.discover(), body["resourceIds"], TARGET_BUILD)
+            if set(body) - {"resourceIds", "targetBuild"}:
+                raise GateError("Supply selected resourceIds and an implemented targetBuild only.")
+            profile = target_profile(body.get("targetBuild", TARGET_BUILD))
+            created = store.create_targets(factory.azure.discover(), body["resourceIds"], profile["targetBuild"])
             return jsonify(created[0] if len(created) == 1 else {
                 "kind": "instance-upgrade-batch-v1", "id": created[0]["id"], "runs": created}), 201
         if not isinstance(body, dict) or set(body) - {"targets", "targetBuild"}:
             raise GateError("Supply only optional targets and targetBuild in a JSON object.")
-        if ("targets" in body and body["targets"] != [{"server": SOURCE, "instance": "MSSQLSERVER"}]) or (
-                "targetBuild" in body and body["targetBuild"] != TARGET_BUILD):
+        profile = target_profile(body.get("targetBuild", TARGET_BUILD))
+        if "targets" in body and body["targets"] != [{"server": SOURCE, "instance": "MSSQLSERVER"}]:
             raise GateError("Demo restriction: execution supports only the configured single pilot "
-                            f"{SOURCE}/MSSQLSERVER and target build {TARGET_BUILD}; other servers or groups are not supported.")
-        return jsonify(store.create()), 201
+                            f"{SOURCE}/MSSQLSERVER; use resourceIds for inventory-selected Engines.")
+        return jsonify(store.create(profile["targetBuild"])), 201
 
     @app.get("/api/runs/<run_id>")
     def run(run_id):
@@ -230,6 +238,8 @@ def create_app(store=None, azure=None):
                         "databaseRegression": app.extensions["regression"].get(run_id),
                         "applicationTestDesign": factory.application_tests.get(run_id),
                         "componentCoverage": components,
+                        "executionAudit": factory.execution_audit.view(recorded),
+                        "upgradeContinuationResolved": upgrade_resolved(recorded),
                         "componentValidationResolved": validation_resolved(recorded, components)})
 
     @app.get("/api/runs/<run_id>/plan-options")
@@ -241,15 +251,16 @@ def create_app(store=None, azure=None):
         custom = assessment.get("status", "missing") if assessment.get("checks") else "missing"
         eligibility = {"customAssessment": custom, "nativeSetupRules": "unknown",
                        "ssmsUpgradeAssessment": "unknown", "targetSpecificAssessment":
-                       "recorded-configured-target" if assessment.get("checks") and recorded.get("targetBuild") == TARGET_BUILD else "required"}
-        candidates = [{
-            "id": "sql2022-developer-pinned", "label": "SQL Server 2022 Developer (pinned build)",
-            "targetBuild": TARGET_BUILD, "executionAvailable": native_eligible, "eligibility": eligibility,
+                       "recorded-configured-target" if assessment.get("checks") and recorded.get("targetBuild") in
+                       [item["targetBuild"] for item in target_catalog()] else "required"}
+        candidates = [{**profile, "executionAvailable": native_eligible,
+            "eligibility": (eligibility if recorded.get("targetBuild") == profile["targetBuild"] else
+                            {**eligibility, "customAssessment": "missing", "targetSpecificAssessment": "required"}),
             "requirements": ["Execution supports an assigned standalone SQL 2019 Developer default instance, or the configured lab pilot.",
                              "Custom Assess results apply only to the recorded configured target.",
                              "Native Setup rules and complete upgrade assessment remain unverified.",
                              "Recovery, prerequisites, explicit approval and all execution gates still apply."],
-            "knowledgeIds": ["PATH-2022", "READINESS-RECOVERY"]}]
+            "knowledgeIds": ["PATH-2022", "READINESS-RECOVERY"]} for profile in target_catalog()]
         available_ids = {document["id"] for document in knowledge_pack()["documents"]}
         reference_ids = ["FACTS-SUPPORTED-PATHS-2022", "FACTS-HOST-REQUIREMENTS-2022"]
         if set(reference_ids).issubset(available_ids):
@@ -262,8 +273,9 @@ def create_app(store=None, azure=None):
                                  "Current SQL Server 2022 custom checks do not establish SQL Server 2025 eligibility.",
                                  "Reference only; this prototype cannot select or execute this target."],
                 "knowledgeIds": reference_ids})
-        return jsonify(selectedCandidateId="sql2022-developer-pinned", candidates=candidates,
-                       notice="Read-only reference catalog, not a fully validated target selector. "
+        selected = next((item["id"] for item in candidates if item.get("targetBuild") == recorded.get("targetBuild")), None)
+        return jsonify(selectedCandidateId=selected, candidates=candidates,
+                       notice="Implemented targets are selectable when creating a new run, not compatibility certification. "
                               "executionAvailable describes implemented capability only, not readiness or permission. "
                               "The recorded target is immutable; no assessment or execution is performed here.")
 
@@ -353,9 +365,31 @@ def create_app(store=None, azure=None):
     def recovery_readiness(run_id):
         return jsonify(store.approve_recovery(run_id, request.get_json()))
 
+    @app.post("/api/runs/<run_id>/upgrade-continuation")
+    def continue_upgrade(run_id):
+        if not execution_enabled:
+            raise GateError("Execution is disabled. No continuation was submitted.")
+        return jsonify(job=factory.continue_upgrade(run_id, request.get_json())), 202
+
+    @app.post("/api/runs/<run_id>/closeout")
+    def closeout(run_id):
+        return jsonify(factory.execution_audit.closeout(run_id, request.get_json())), 201
+
     @app.get("/api/runs/<run_id>/evidence")
     def evidence(run_id):
-        response = jsonify(store.get(run_id))
+        recorded = store.get(run_id)
+        response = jsonify({**recorded, "jobs": store.jobs(run_id),
+            "executionEvents": factory.execution_audit.events(run_id, full=True),
+            "executionInterventions": factory.execution_audit.interventions(run_id),
+            "componentCoverage": factory.components.for_run(recorded),
+            "databaseRegression": app.extensions["regression"].get(run_id),
+            "applicationTestDesign": factory.application_tests.get(run_id),
+            "assessmentIntake": app.extensions["upgrade_assessment"].read(run_id),
+            "evidenceExport": {"schemaVersion": 1, "exportedAt": now(),
+                "scope": "Run, complete controller jobs and execution journal, interventions and current evidence sidecar views",
+                "limitations": ["Not a controller-state backup or a complete sidecar database export",
+                               "Original uploaded files and private Blob artifacts remain at their recorded locations",
+                               "External evidence references and operator-declared closeout are not independently verified"]}})
         response.headers["Content-Disposition"] = f'attachment; filename="factory-{run_id}.json"'
         return response
 

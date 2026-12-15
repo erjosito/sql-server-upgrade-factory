@@ -66,6 +66,21 @@ class QueryComparisonTests(unittest.TestCase):
         self.before = self.run["baseline"]["queryStoreEvidence"]
         self.after = self.run["stages"]["validate"]["details"]["queryStoreEvidence"]
 
+    def test_verified_continuation_uses_later_boundary_without_rewriting_original_stage(self):
+        original = self.run["stages"]["upgrade"]
+        original["status"] = "uncertain"
+        original["details"] = {}
+        self.run["upgradeContinuation"] = {"id": "continuation", "status": "verified",
+            "targetBuild": TARGET_BUILD, "finishedAt": "2026-12-08T12:30:00Z",
+            "verification": {"observed": {"version": TARGET_BUILD}}}
+        before = copy.deepcopy(self.run)
+        self.assertEqual(post_upgrade_start(self.run), "2026-12-08T12:30:00+00:00")
+        self.assertNotEqual(compare_query_store(self.run)["status"], "comparable")
+        self.after["windowStartUtc"] = self.after["controlBoundaryUtc"] = "2026-12-08T12:30:00Z"
+        self.after["databases"][0]["coverage"]["firstIntervalUtc"] = self.after["windowStartUtc"]
+        self.assertEqual(compare_query_store(self.run)["status"], "comparable")
+        self.assertEqual(self.run["stages"]["upgrade"], before["stages"]["upgrade"])
+
     def test_weighted_totals_across_changed_plans_not_mean_of_means(self):
         # Before: 1*100ms + 9*10ms = 190ms / 10 = 19ms, not (100+10)/2.
         original = copy.deepcopy(self.run)

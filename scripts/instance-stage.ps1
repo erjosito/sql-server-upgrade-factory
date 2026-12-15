@@ -4,6 +4,12 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $operation = '__OPERATION__'
 $runId = '__RUN_ID__'
+$targetBuild = '__TARGET_BUILD__'
+$requiresPatch = '__TARGET_REQUIRES_PATCH__' -eq 'true'
+if ($targetBuild -notin @('16.0.1000.6','16.0.4325.4') -or
+    $requiresPatch -ne ($targetBuild -eq '16.0.4325.4')) {
+    throw 'Unsupported or inconsistent native target profile.'
+}
 $root = 'C:\ProgramData\SqlUpgradeFactory'
 $selectedTarget = '__SELECTED_TARGET__' -eq 'true'
 $target = @{resourceId='__ENGINE_RESOURCE_ID__';serverResourceId='__MACHINE_RESOURCE_ID__';server='__SOURCE_HOST__';instance='MSSQLSERVER'}
@@ -74,6 +80,40 @@ function SignedMicrosoft([string]$path) {
     $signature = Get-AuthenticodeSignature -FilePath $path
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
         throw "Microsoft signature validation failed: $([IO.Path]::GetFileName($path))"
+    }
+}
+function SetupProcess([string]$path, [string]$arguments, [string]$stdout, [string]$stderr) {
+    $options = @{FilePath=$path;ArgumentList=$arguments;PassThru=$true}
+    if ($stdout) { $options.RedirectStandardOutput = $stdout }
+    if ($stderr) { $options.RedirectStandardError = $stderr }
+    $process = Start-Process @options
+    $null = $process.Handle
+    # -Wait includes descendants, including services that outlive SQL Setup.
+    $process.WaitForExit()
+    $process.Refresh()
+    return $process
+}
+function SetupLogs {
+    @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server\160\Setup Bootstrap\Log' -Filter Summary.txt -Recurse |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+            @{path=$_.FullName;summary=[IO.File]::ReadAllText($_.FullName)}
+        })
+}
+function PublishEvidence([string]$uri, [byte[]]$payload) {
+    for ($attempt=1; $attempt -le 3; $attempt++) {
+        try {
+            $null = Invoke-WebRequest -UseBasicParsing -Method Put -Uri $uri -Body $payload -ContentType 'application/json' -TimeoutSec 30 -DisableKeepAlive -Headers @{'x-ms-blob-type'='BlockBlob';'If-None-Match'='*'}
+            return
+        } catch {
+            $status = 0
+            if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+            if ($attempt -lt 3 -and ($status -eq 0 -or $status -in @(408,429,500,502,503,504))) {
+                Start-Sleep -Seconds (2 * $attempt)
+                continue
+            }
+            $transport = if ($_.Exception -is [Net.WebException]) { $_.Exception.Status.ToString() } else { $_.Exception.GetType().Name }
+            throw "Private evidence upload failed (HTTP $status; attempts $attempt; transport $transport). No success is recorded."
+        }
     }
 }
 function Download([string]$uri, [string]$destination) {
@@ -228,9 +268,11 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
             $isoUrl = 'https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SQLServer2022-x64-ENU-Dev.iso'
             Download $isoUrl (Join-Path $media 'SQLServer2022-x64-ENU-Dev.iso')
             $iso = MediaSetup
-            $cu = Join-Path $media 'SQLServer2022-KB5125472-x64.exe'
-            Download 'https://download.microsoft.com/download/a89001cb-9c99-48d3-9f14-ded054b35fe4/SQLServer2022-KB5125472-x64.exe' $cu
-            SignedMicrosoft $cu
+            if ($requiresPatch) {
+                $cu = Join-Path $media 'SQLServer2022-KB5125472-x64.exe'
+                Download 'https://download.microsoft.com/download/a89001cb-9c99-48d3-9f14-ded054b35fe4/SQLServer2022-KB5125472-x64.exe' $cu
+                SignedMicrosoft $cu
+            }
             $null = Mount-DiskImage -ImagePath $iso
             try {
                 $letter = (Get-DiskImage -ImagePath $iso | Get-Volume).DriveLetter
@@ -241,8 +283,11 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
                     throw 'Target installation media is not SQL Server 2022.'
                 }
                 $result = @{iso=$iso;isoSource=$isoUrl;isoSha256=(Get-FileHash -LiteralPath $iso -Algorithm SHA256).Hash
-                    setupSigned=$true;cu='KB5125472';cuSha256=(Get-FileHash -LiteralPath $cu -Algorithm SHA256).Hash
-                    targetBuild='16.0.4325.4'}
+                    setupSigned=$true;targetBuild=$targetBuild;servicingRequired=$requiresPatch}
+                if ($requiresPatch) {
+                    $result.cu='KB5125472'
+                    $result.cuSha256=(Get-FileHash -LiteralPath $cu -Algorithm SHA256).Hash
+                }
             } finally { Dismount-DiskImage -ImagePath $iso }
         }
         'quiesce' {
@@ -287,32 +332,27 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
                 $letter = (Get-DiskImage -ImagePath $iso | Get-Volume).DriveLetter
                 $setup = "${letter}:\setup.exe"
                 SignedMicrosoft $setup
-                $p = Start-Process $setup -ArgumentList '/QUIET /ACTION=Upgrade /INSTANCENAME=MSSQLSERVER /IACCEPTSQLSERVERLICENSETERMS /UpdateEnabled=False' -Wait -PassThru -RedirectStandardOutput (Join-Path $root "setup-$runId.log") -RedirectStandardError (Join-Path $root "setup-$runId.err")
+                $p = SetupProcess $setup '/QUIET /ACTION=Upgrade /INSTANCENAME=MSSQLSERVER /IACCEPTSQLSERVERLICENSETERMS /UpdateEnabled=False' (Join-Path $root "setup-$runId.log") (Join-Path $root "setup-$runId.err")
                 if ($p.ExitCode -notin @(0,3010)) { throw "SQL engine upgrade failed: $($p.ExitCode). Inspect SQL Setup Bootstrap logs." }
                 $setupExit = $p.ExitCode
             } finally { Dismount-DiskImage -ImagePath $iso }
             $v = $null
             if ($setupExit -eq 0) { $connection.Open(); $v = Version }
-            $logs = @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server\160\Setup Bootstrap\Log' -Filter Summary.txt -Recurse |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
-                    @{path=$_.FullName;summary=(Get-Content -LiteralPath $_.FullName -Raw)}
-                })
+            $logs = @(SetupLogs)
             $result = @{major=$v.major;version=$v.version;edition=$v.edition;setupExit=$setupExit
                 restartRequired=($setupExit -eq 3010);setupLogs=$logs}
         }
         'service' {
+            if (!$requiresPatch) { throw 'The selected RTM target does not permit CU servicing.' }
             if ($v.major -ne 16 -or $v.edition -notmatch 'Developer') { throw 'Servicing requires the upgraded Developer instance.' }
             $connection.Close()
             $cu = Join-Path $root 'Media2022\SQLServer2022-KB5125472-x64.exe'
             SignedMicrosoft $cu
-            $p = Start-Process $cu -ArgumentList '/QUIET /ACTION=Patch /INSTANCENAME=MSSQLSERVER /IACCEPTSQLSERVERLICENSETERMS' -Wait -PassThru
+            $p = SetupProcess $cu '/QUIET /ACTION=Patch /INSTANCENAME=MSSQLSERVER /IACCEPTSQLSERVERLICENSETERMS'
             if ($p.ExitCode -notin @(0,3010)) { throw "SQL CU installation failed: $($p.ExitCode). Inspect SQL Setup Bootstrap logs." }
             $v = $null
             if ($p.ExitCode -eq 0) { $connection.Open(); $v = Version }
-            $logs = @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server\160\Setup Bootstrap\Log' -Filter Summary.txt -Recurse |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
-                    @{path=$_.FullName;summary=(Get-Content -LiteralPath $_.FullName -Raw)}
-                })
+            $logs = @(SetupLogs)
             $result = @{major=$v.major;version=$v.version;edition=$v.edition;patchExit=$p.ExitCode
                 restartRequired=($p.ExitCode -eq 3010);setupLogs=$logs}
         }
@@ -347,9 +387,7 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $digest = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() }
     finally { $sha.Dispose() }
-    try {
-        $null = Invoke-WebRequest -UseBasicParsing -Method Put -Uri $EvidenceUri -Body $bytes -ContentType 'application/json' -Headers @{'x-ms-blob-type'='BlockBlob'}
-    } catch { throw 'Private evidence upload failed. No success is recorded.' }
+    PublishEvidence $EvidenceUri $bytes
     "FACTORY_JSON:{`"artifactSha256`":`"$digest`"}"
 } finally {
     $connection.Dispose()
