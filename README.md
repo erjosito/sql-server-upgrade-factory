@@ -9,6 +9,42 @@ to Arc, create lab networks, change licensing or grant SQL permissions.
 Customers supply and govern their existing infrastructure. Packaging and default
 deployment do not execute SQL changes.
 
+## See the workflow
+
+From Arc inventory to an approved upgrade and evidence-backed validation, the
+workspace keeps native SQL checks separate from application, performance and
+recovery acceptance.
+
+![Validation workspace showing 17 of 17 native checks passed, accepted component scope, and application, performance and restore evidence still outstanding.](docs/screenshots/validate.png)
+
+**Validate:** the recorded SQL Server 2019 to 2022 RTM rehearsal passed its native
+checks and resolved its component-owner gate. That does not establish application
+acceptance, equivalent workload performance or a tested database restore.
+
+<details>
+<summary>Discover: browse Arc-reported inventory</summary>
+
+![Discover workspace with a recorded Arc inventory snapshot, SQL version distribution, location filters and an instance-selection table.](docs/screenshots/discover.png)
+
+Inventory includes its collection scope and freshness caveats. Reported builds
+are not guest verification, and selecting a server does not authorize an upgrade.
+
+</details>
+
+<details>
+<summary>Upgrade: inspect installer and restart evidence</summary>
+
+![Upgrade workspace showing successful SQL Setup with exit 3010, one verified restart, no cumulative update requested and observed build 16.0.1000.6.](docs/screenshots/upgrade.png)
+
+The selected RTM target controls the installer path; its recorded result includes
+the required restart and exact observed build rather than just a success badge.
+
+</details>
+
+Screenshots were captured read-only on 2026-12-16 from the deployed app's closed
+2026-12-15 rehearsal. They show historical evidence, not the current engine of the
+subsequently restored server. Subscription identifiers are masked in gray.
+
 ## Design principle: expose Azure Arc value
 
 Prefer useful Arc/Azure capabilities over app-owned substitutes, including
