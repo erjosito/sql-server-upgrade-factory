@@ -605,6 +605,10 @@ reports never establish module absence or execution readiness. The
 and build/onboarding procedures, not a qualified deployment-ready package:
 supported build/signing and a separately approved live Arc round-trip remain
 outstanding. Discovery installs nothing and assigns no policy.
+The reader and inventory UI were deployed to the maintainer app on 2026-12-16.
+Its live collection showed five hosts without the custom assignment, correctly
+reported as `not-assigned`, not as dbatools absence. The original rehearsal
+records were unchanged; this does not establish a completed guest-policy demo.
 
 Null, omitted, disabled and unreadable settings remain distinct. API omissions
 never inherit portal defaults. The checks do not run BPA, backup, patching,
