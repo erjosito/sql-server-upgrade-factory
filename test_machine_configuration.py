@@ -2,6 +2,7 @@ import copy
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
@@ -163,11 +164,12 @@ class MachineConfigurationTests(unittest.TestCase):
         retained = copy.deepcopy(report)
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "factory.db")
-            run = {"id": "audit-history", "kind": "instance-upgrade-v1", "created": self.clock.isoformat(),
-                   "stages": {}, "analysis": {}}
-            with store.connect() as db:
-                db.execute("INSERT INTO runs VALUES (?,?,?)", (run["id"], run["created"], json.dumps(run)))
-            baseline.azure.discover.return_value = snapshot
+            selection = copy.deepcopy(snapshot)
+            selection.update(collectedAt=self.clock.isoformat(), scope={"subscriptions": [MACHINE.split("/")[2]]})
+            selection["instances"][0]["host"] = selection["machines"][0]["name"]
+            run = store.create_targets(selection, [selection["instances"][0]["id"]], "16.0.1000.6")[0]
+            baseline.azure.target_inventory.return_value = snapshot
+            baseline.azure.execution_lock.return_value = nullcontext()
             factory = Factory(store, baseline.azure)
             self.addCleanup(factory.pool.shutdown)
             factory.monitoring = Mock()
