@@ -20,6 +20,15 @@ GitHub-hosted disposable Windows runner. Its artifacts retain actual results,
 not proof that any Azure machine was assigned or assessed. Never trust its
 short-lived test certificate on customer servers or reuse it for release signing.
 
+The [first isolated qualification run](https://github.com/erjosito/sql-server-upgrade-factory/actions/runs/49812878174)
+passed all six real-agent scenarios on 2026-12-16. The bundled engine reported
+PowerShell 7.4.13; this is observed runtime evidence, not an assumption from
+older documentation. The catalog signature and disposable trust chain verified.
+The same real Reasons also passed through the controller reader using explicitly
+synthetic ARM envelopes. No custom Azure assignment/report was created or tested.
+The workflow retains its signed lab package and raw scenario results for seven
+days. Download important evidence before artifact expiration.
+
 Machine Configuration supplies Azure-held periodic guest observations, avoiding
 fleet Run Command fanout on inventory refresh. Discovery only reads existing
 assignments/reports; it does not enable features, install software, write tags,
@@ -202,6 +211,15 @@ directory-limit cases through the bundled engine. These fixtures are **not**
 dbatools installations or evidence of actual runtime importability. Source tests
 separately exercise the invoking account and prohibited `Set()`. Never invoke
 `Start-GuestConfigurationPackageRemediation` for this Audit.
+
+To recheck downloaded real-agent responses against the app's interpreter:
+
+```powershell
+python .\scripts\machine-configuration\test_report_reader.py C:\AuditBuild\Results
+```
+
+This test preserves genuine local-agent Reasons while using synthetic ARM
+envelopes; it is deliberately not labelled as a live Azure report round-trip.
 
 Before release, review/sign using Microsoft's custom-package signing procedure
 and the approved certificate/process; record final artifact hash, signature
