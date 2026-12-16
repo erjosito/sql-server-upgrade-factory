@@ -9,6 +9,16 @@ to Arc, create lab networks, change licensing or grant SQL permissions.
 Customers supply and govern their existing infrastructure. Packaging and default
 deployment do not execute SQL changes.
 
+## Design principle: expose Azure Arc value
+
+Prefer useful Arc/Azure capabilities over app-owned substitutes, including
+features that require explicit enablement. Make their value, prerequisites,
+enablement state and applicable cost/licensing clear; offer separately approved,
+scoped onboarding rather than silently changing the estate. Discovery should
+reuse Azure-held observations where possible, with provenance and freshness;
+missing records are unknown, not evidence of absence. See [AGENTS.md](AGENTS.md)
+for the repository-wide guidance that applies to all coding sessions.
+
 ## What is supported
 
 | Capability | Boundary |
