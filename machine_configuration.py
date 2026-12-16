@@ -96,12 +96,23 @@ def observation(machine_id, assignments, machine_properties, read, errors, clock
 
     if assignments is None:
         return fail("Custom dbatools assignment reporting unavailable; absence is not established.")
-    selected = [item for item in assignments if _object(item).get("name") == NAME]
+    selected = []
+    for item in assignments:
+        properties = _object(_object(item).get("properties"))
+        configuration = _object(properties.get("guestConfiguration"))
+        if _object(item).get("name") == NAME or configuration.get("name") == NAME:
+            selected.append(item)
     if not selected:
         row["state"] = "not-assigned"
         return row
-    assignment_id = machine_id + "/providers/Microsoft.GuestConfiguration/guestConfigurationAssignments/" + NAME
-    if len(selected) != 1 or str(selected[0].get("id", "")).casefold() != assignment_id.casefold():
+    if len(selected) != 1:
+        return fail("Custom audit assignment identity is ambiguous or mismatched.")
+    assignment_name = selected[0].get("name")
+    # Microsoft's policy generator appends $pid + uniqueString(assignmentId, referenceId).
+    if not isinstance(assignment_name, str) or not re.fullmatch(re.escape(NAME) + r"(?:\$pid[a-z0-9]{13})?", assignment_name):
+        return fail("Custom audit assignment name is not a supported direct or generated policy identity.")
+    assignment_id = machine_id + "/providers/Microsoft.GuestConfiguration/guestConfigurationAssignments/" + assignment_name
+    if str(selected[0].get("id", "")).casefold() != assignment_id.casefold():
         return fail("Custom audit assignment identity is ambiguous or mismatched.")
     properties = _object(selected[0].get("properties"))
     configuration = _object(properties.get("guestConfiguration"))
@@ -146,7 +157,7 @@ def observation(machine_id, assignments, machine_properties, read, errors, clock
     reported_configuration = _object(binding.get("configuration"))
     if (str(report.get("id", "")).casefold() != report_id.casefold()
             or str(_object(data.get("vm")).get("id", "")).casefold() != machine_id.casefold()
-            or binding.get("name") != NAME or reported_configuration.get("name") != NAME):
+            or binding.get("name") != assignment_name or reported_configuration.get("name") != NAME):
         return fail("Custom audit report machine/package binding mismatch.")
     facts.update(reportResourceId=report_id, reportLink="https://portal.azure.com/#resource/"
                  + quote(report_id, safe="/"))

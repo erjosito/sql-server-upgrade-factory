@@ -1,0 +1,108 @@
+name: Machine Configuration package qualification
+
+on:
+  push:
+    paths:
+      - scripts/machine-configuration/**
+      - .github/workflows/machine-configuration.yml
+  pull_request:
+    paths:
+      - scripts/machine-configuration/**
+      - .github/workflows/machine-configuration.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Restore pinned Microsoft authoring tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modules = Join-Path $env:RUNNER_TEMP 'audit-modules'
+          $null = New-Item -ItemType Directory -Path $modules
+          Save-Module GuestConfiguration -RequiredVersion 4.12.0 -Repository PSGallery -Path $modules -Force
+          Save-Module PSDesiredStateConfiguration -RequiredVersion 2.0.7 -Repository PSGallery -Path $modules -Force
+          "AUDIT_MODULES=$modules" >> $env:GITHUB_ENV
+          "AUDIT_OUTPUT=$env:RUNNER_TEMP\audit-output" >> $env:GITHUB_ENV
+      - name: Compile real artifacts and test fail-closed boundaries
+        shell: pwsh
+        run: |
+          $env:PSModulePath = "$env:AUDIT_MODULES;$env:PSModulePath"
+          & .\scripts\machine-configuration\Test-AuditSource.ps1
+          & .\scripts\machine-configuration\Test-AuditBuild.ps1 -OutputPath "$env:AUDIT_OUTPUT\build-tests"
+      - name: Sign with a disposable lab-only certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PSModulePath = "$env:AUDIT_MODULES;$env:PSModulePath"
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=SQL Factory disposable CI audit signing' `
+            -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(2)
+          "AUDIT_CERT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          $public = Export-Certificate -Cert $cert -FilePath "$env:AUDIT_OUTPUT\lab-only.cer"
+          $null = Import-Certificate -FilePath $public.FullName -CertStoreLocation Cert:\LocalMachine\Root
+          $null = Import-Certificate -FilePath $public.FullName -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+          & .\scripts\machine-configuration\Build-Audit.ps1 -OutputPath "$env:AUDIT_OUTPUT\signed" -SigningCertificate $cert
+          Expand-Archive "$env:AUDIT_OUTPUT\signed\SqlUpgradeDbatoolsAudit_signed.zip" "$env:AUDIT_OUTPUT\signature"
+          $signature = Get-AuthenticodeSignature "$env:AUDIT_OUTPUT\signature\SqlUpgradeDbatoolsAudit.cat"
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+            throw 'Lab catalog signature/trust verification failed.'
+          }
+      - name: Qualify with Microsoft's real agent as LocalSystem
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Never run guest-agent qualification on a shared/self-hosted runner.' }
+          $manifest = Get-Content "$env:AUDIT_OUTPUT\signed\build-manifest.json" -Raw | ConvertFrom-Json
+          $script = Join-Path $env:GITHUB_WORKSPACE 'scripts\machine-configuration\Test-AuditPackage.ps1'
+          $pwsh = (Get-Command pwsh).Source
+          $arguments = '-NoProfile -File "{0}" -PackagePath "{1}" -ExpectedSha256 {2} -OutputPath "{3}" -ExpectedComputerName "{4}" -ModulePath "{5}" -IsolatedSystemTest' -f `
+            $script, "$env:AUDIT_OUTPUT\signed\$($manifest.package)", $manifest.sha256, "$env:AUDIT_OUTPUT\system-tests", $env:COMPUTERNAME, $env:AUDIT_MODULES
+          $task = "SqlAudit-$([guid]::NewGuid())"
+          try {
+            $action = New-ScheduledTaskAction -Execute $pwsh -Argument $arguments
+            $null = Register-ScheduledTask -TaskName $task -Action $action -User SYSTEM -RunLevel Highest
+            Start-ScheduledTask -TaskName $task
+            $deadline = (Get-Date).AddMinutes(15)
+            do {
+              Start-Sleep 2
+              $info = Get-ScheduledTaskInfo -TaskName $task
+              $state = (Get-ScheduledTask -TaskName $task).State
+              if ((Get-Date) -ge $deadline) { throw 'Isolated qualification timed out.' }
+            } until ($info.LastRunTime.Year -gt 2000 -and $state -ne 'Running' -and $info.LastTaskResult -ne 267009)
+            if ($info.LastTaskResult -ne 0) { throw "LocalSystem qualification failed: $($info.LastTaskResult)" }
+            $result = Get-Content "$env:AUDIT_OUTPUT\system-tests\qualification.json" -Raw | ConvertFrom-Json
+            if ($result.guestValidation -ne 'passed' -or $result.scenarios.Count -ne 6) { throw 'Missing actual package qualification scenarios.' }
+          } finally {
+            if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
+              Stop-ScheduledTask -TaskName $task
+              Unregister-ScheduledTask -TaskName $task -Confirm:$false
+            }
+          }
+      - name: Remove only the task signing certificate
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:AUDIT_CERT -match '^[A-F0-9]{40}$') {
+            foreach ($store in @('CurrentUser\My', 'LocalMachine\Root', 'LocalMachine\TrustedPublisher')) {
+              $path = "Cert:\$store\$env:AUDIT_CERT"
+              if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -DeleteKey }
+            }
+          }
+      - name: Retain lab-only package and actual qualification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: machine-configuration-lab-qualification
+          path: |
+            ${{ runner.temp }}/audit-output/signed
+            ${{ runner.temp }}/audit-output/system-tests
+            ${{ runner.temp }}/audit-output/lab-only.cer
+          retention-days: 7

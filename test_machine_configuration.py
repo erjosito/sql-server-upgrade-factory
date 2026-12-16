@@ -74,6 +74,34 @@ class MachineConfigurationTests(unittest.TestCase):
                 self.payload.update(change)
                 self.assertEqual(self.collect()["state"], state)
 
+    def test_supported_policy_generator_suffix_retains_exact_assignment_report_binding(self):
+        name = NAME + "$pidik33pnud5dqp6"
+        assignment_id = ASSIGNMENT.rsplit("/", 1)[0] + "/" + name
+        report_id = assignment_id + "/reports/33333333-3333-4333-8333-333333333333"
+        self.assignment.update(name=name, id=assignment_id)
+        self.assignment["properties"]["latestReportId"] = report_id
+        self.report["id"] = report_id
+        self.report["properties"]["assignment"]["name"] = name
+        result = self.collect()
+        self.assertEqual(result["state"], "present")
+        self.assertEqual(result["facts"]["assignmentResourceId"], assignment_id)
+        self.read.assert_called_once_with(report_id + "?api-version=" + API)
+        self.report["properties"]["assignment"]["name"] = NAME
+        self.assertEqual(self.collect()["state"], "unknown")
+        self.report["properties"]["assignment"]["name"] = name
+        self.assignment["properties"]["latestReportId"] = REPORT
+        self.read.reset_mock()
+        self.assertEqual(self.collect()["state"], "unknown")
+        self.read.assert_not_called()
+
+    def test_multiple_or_unrecognized_package_assignments_are_not_silently_unassigned(self):
+        self.assertEqual(self.collect([self.assignment, copy.deepcopy(self.assignment)])["state"], "unknown")
+        for name in (NAME + "$pidshort", NAME + "/reports/other", NAME + "$pid" + "a" * 14):
+            with self.subTest(name=name):
+                self.assignment["name"] = name
+                self.assertEqual(self.collect()["state"], "unknown")
+        self.read.assert_not_called()
+
     def test_missing_pending_failure_exemption_and_disconnected_do_not_prove_absence(self):
         self.assertEqual(self.collect([])["state"], "not-assigned")
         for change, state in (({"latestReportId": None, "complianceStatus": "Pending"}, "pending"),

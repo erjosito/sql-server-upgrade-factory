@@ -602,9 +602,11 @@ read its latest Machine Configuration report and show bounded module-version
 metadata, assessment time, scope and provenance. Missing, stale or unreadable
 reports never establish module absence or execution readiness. The
 [custom audit guide](docs/machine-configuration-dbatools.md) includes source
-and build/onboarding procedures, not a qualified deployment-ready package:
-supported build/signing and a separately approved live Arc round-trip remain
-outstanding. Discovery installs nothing and assigns no policy.
+and real pinned-toolchain build, signing and policy-generation procedures.
+A Windows CI workflow exercises the package with Microsoft's validator under
+LocalSystem on a disposable hosted runner; its test signing certificate is
+lab-only. Production signing and a separately approved live Arc round-trip
+remain release gates. Discovery installs nothing and assigns no policy.
 The reader and inventory UI were deployed to the maintainer app on 2026-12-16.
 Its live collection showed five hosts without the custom assignment, correctly
 reported as `not-assigned`, not as dbatools absence. The original rehearsal

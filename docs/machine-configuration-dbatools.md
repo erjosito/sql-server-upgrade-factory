@@ -6,13 +6,19 @@ reviewed knowledge or require an unrelated Foundry version update.
 
 ## Delivery and qualification boundary
 
-This is **custom Audit source**, not a built-in Machine Inventory feature and
-not a qualified/deployable package release. The Windows x64 DSC source,
-fail-closed local build procedure, offline report reader and Discover renderer
-are provided. No compiled MOF, package ZIP, signature, generated policy definition,
-Azure assignment or end-to-end lab qualification is supplied. The current
-authoring host has PowerShell 7.6.11 but lacks GuestConfiguration and
-PSDesiredStateConfiguration 2.0.7. Local source fixtures are not package validation.
+This is a **custom Audit**, not a built-in Machine Inventory feature. The real
+Microsoft toolchain can now compile the MOF, build the Audit ZIP and generate
+an Arc-only policy offline. `Test-AuditBuild.ps1` exercises those actual tools,
+including integrity/mode checks and fail-closed boundaries. Generated artifacts
+are not committed. This is not a qualified/deployable package release for
+customer servers. A production-signed release and approved live Arc
+assignment/report round-trip remain separate qualification gates.
+
+The Windows CI workflow builds and signs with a disposable lab-only certificate
+and runs the real Microsoft package validator under LocalSystem on a
+GitHub-hosted disposable Windows runner. Its artifacts retain actual results,
+not proof that any Azure machine was assigned or assessed. Never trust its
+short-lived test certificate on customer servers or reuse it for release signing.
 
 Machine Configuration supplies Azure-held periodic guest observations, avoiding
 fleet Run Command fanout on inventory refresh. Discovery only reads existing
@@ -67,7 +73,7 @@ The reader reuses the existing cached, budgeted Arc assignment-list GET:
 {fullArcMachineId}/providers/Microsoft.GuestConfiguration/guestConfigurationAssignments?api-version=2024-04-05
 ```
 
-It selects the exact named assignment and validates its full machine-scoped
+It selects the direct or supported policy-generated assignment and validates its full machine-scoped
 resource ID and `properties.guestConfiguration.assignmentType == "Audit"`.
 For custom content Azure's `guestConfiguration.version` is not an authoritative
 package version; this reader uses the versioned reason contract instead.
@@ -135,7 +141,9 @@ added.
 
 Use an isolated, approved Windows x64 authoring/test machine. Follow Microsoft's
 authoring prerequisites: PowerShell 7, PSDesiredStateConfiguration **2.0.7** for
-Windows and a reviewed/pinned GuestConfiguration release with its Az dependencies.
+Windows and GuestConfiguration **4.12.0**. Restore modules into a task-specific
+directory and prepend it to the process's `PSModulePath`; no global module or
+repository changes are required.
 Do not install these onto the pilot or a shared controller as part of discovery.
 
 Run local source tests without these authoring modules:
@@ -151,28 +159,57 @@ explicit output directory (do not use the repository root):
 .\scripts\machine-configuration\Build-Audit.ps1 -OutputPath C:\AuditBuild\SqlUpgradeDbatoolsAudit
 # Optional reviewed exact versions:
 .\scripts\machine-configuration\Build-Audit.ps1 -OutputPath C:\AuditBuild\ReviewedAudit -ApprovedVersions '2.5.0'
+# Exercise real compilation, ZIP validation, policy generation and rejection guards:
+.\scripts\machine-configuration\Test-AuditBuild.ps1 -OutputPath C:\AuditBuild\BuildTests
 ```
 
 The script does not restore dependencies, contact Azure or test/install the
-guest agent. It compiles the DSC configuration, renames `localhost.mof` to
+guest agent. It refuses to overwrite an existing output directory, compiles the DSC configuration, renames `localhost.mof` to
 `SqlUpgradeDbatoolsAudit.mof`, and calls the actual
-`New-GuestConfigurationPackage -Type Audit` tool. Inspect its generated
+`New-GuestConfigurationPackage -Type Audit` tool. Authoring-host identities and
+absolute source paths are removed from the generated MOF before packaging.
+The exported-helper wildcard in the module manifest is intentional: explicit-only
+exports suppress DSC class discovery during PowerShell's module analysis.
+`build-manifest.json` records actual tool versions and the package SHA256.
+Inspect its generated
 metaconfig, MOF, modules, mode and name; do not hand-construct a ZIP or assume
 this source's version proves the tool's generated artifact version.
 The official package limit is 100 MiB uncompressed.
 
+`Test-AuditPackage.ps1` defaults to **structural validation only** and checks
+the expected SHA256, safe ZIP layout, size, compiled resource, exact mode/version
+and absence of authoring-host metadata. It installs no agent in that mode.
+
 Microsoft's `Get-GuestConfigurationPackageComplianceStatus -Path <built.zip>`
 installs a local Machine Configuration agent on first use and requires
 elevation. Run it **only on the separately approved disposable test host**,
-not this shared environment. Validate under LocalSystem and the bundled
-PowerShell engine, with present, absent, unqualified, missing library,
-invalid manifest, directory-limit and alternate-context fixtures. Confirm
-`Test`/`Get`, Reasons round-trip and no mutation. Never invoke
+not this shared environment. To exercise it, run the following **as LocalSystem
+on the approved isolated host**, using the real hash and expected computer name:
+
+```powershell
+.\scripts\machine-configuration\Test-AuditPackage.ps1 `
+    -PackagePath C:\AuditBuild\Release\SqlUpgradeDbatoolsAudit_signed.zip `
+    -ExpectedSha256 ACTUAL-64-HEX-SHA256 -OutputPath C:\AuditBuild\Results `
+    -ExpectedComputerName APPROVED-HOST -ModulePath C:\AuditBuild\Modules -IsolatedSystemTest
+```
+
+The script refuses existing dbatools/library paths in either assessed root,
+checks host identity and LocalSystem before installing the validator, and creates
+only ownership-marked synthetic metadata fixtures. It removes its own fixtures
+in `finally` and retains each real validator response. It tests absent, missing
+library, multiple/approved versions, unqualified versions, invalid manifest and
+directory-limit cases through the bundled engine. These fixtures are **not**
+dbatools installations or evidence of actual runtime importability. Source tests
+separately exercise the invoking account and prohibited `Set()`. Never invoke
 `Start-GuestConfigurationPackageRemediation` for this Audit.
 
 Before release, review/sign using Microsoft's custom-package signing procedure
 and the approved certificate/process; record final artifact hash, signature
-verification and exact tool/module versions. This work has not signed content.
+verification and exact tool/module versions. Pass an explicitly selected
+`X509Certificate2` to `Build-Audit.ps1 -SigningCertificate $certificate` to use
+the real `Protect-GuestConfigurationPackage` command. The script creates no
+certificate, modifies no trust store, and never treats the existence of a
+signature as proof that its chain is trusted.
 Host the final immutable package at an approved HTTPS location with reviewed
 access (prefer approved system-assigned identity where supported); do not embed
 secrets/SAS strings in source or app evidence.
@@ -185,9 +222,25 @@ It emits the Guest Configuration metadata and AuditIfNotExists definition.
 Review generated applicability: explicitly restrict to approved
 `Microsoft.HybridCompute/machines`, Windows x64 hosts and the named
 subscription/RG/machine scope. Do not accidentally include Azure Compute VMs.
-No generated policy JSON is included here because the required real package
-and toolchain are unavailable; placeholder content hashes/URIs are not a
-qualified policy artifact.
+`New-AuditPolicy.ps1` wraps the real generator with local-package hash validation,
+HTTPS/content-addressed URI checks, system-assigned identity and Arc-Windows-only
+applicability. It neither contacts Azure nor publishes/assigns anything:
+
+```powershell
+.\scripts\machine-configuration\New-AuditPolicy.ps1 -PackagePath $package `
+    -ExpectedSha256 $hash -ContentUri "https://HOST/CONTAINER/$hash/SqlUpgradeDbatoolsAudit.zip" `
+    -PolicyId $reviewedPolicyId -OutputPath C:\AuditBuild\Policy
+```
+
+SAS/query credentials are rejected. Give the exact Arc identity Blob Data Reader
+only on the approved package container; do not weaken existing private storage.
+Verify Windows **x64** from the actual machine response before assignment;
+non-x64 execution is rejected by the resource, not claimed as supported.
+Keep the generator's `$pid` suffix: inventory supports both the direct exact-name
+assignment and `SqlUpgradeDbatoolsAudit$pid` plus Azure's 13-character
+`uniqueString`. It validates the complete assignment ID, matching report name
+and package configuration; ambiguous multiple assignments remain unknown.
+Offline generation is not Azure Policy validation or a live reporting test.
 
 ## Explicit approval required for live qualification
 
