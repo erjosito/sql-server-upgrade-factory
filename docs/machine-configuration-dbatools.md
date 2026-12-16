@@ -10,9 +10,10 @@ This is a **custom Audit**, not a built-in Machine Inventory feature. The real
 Microsoft toolchain can now compile the MOF, build the Audit ZIP and generate
 an Arc-only policy offline. `Test-AuditBuild.ps1` exercises those actual tools,
 including integrity/mode checks and fail-closed boundaries. Generated artifacts
-are not committed. This is not a qualified/deployable package release for
-customer servers. A production-signed release and approved live Arc
-assignment/report round-trip remain separate qualification gates.
+are not committed. The retained maintainer demo below also completes a real
+Arc assignment/report round-trip. This is not a qualified/deployable package
+release for customer servers; production signing and customer-specific
+qualification remain separate gates.
 
 The Windows CI workflow builds and signs with a disposable lab-only certificate
 and runs the real Microsoft package validator under LocalSystem on a
@@ -20,12 +21,13 @@ GitHub-hosted disposable Windows runner. Its artifacts retain actual results,
 not proof that any Azure machine was assigned or assessed. Never trust its
 short-lived test certificate on customer servers or reuse it for release signing.
 
-The [first isolated qualification run](https://github.com/erjosito/sql-server-upgrade-factory/actions/runs/49812878174)
+The [isolated qualification run](https://github.com/erjosito/sql-server-upgrade-factory/actions/runs/49813920627)
 passed all six real-agent scenarios on 2026-12-16. The bundled engine reported
 PowerShell 7.4.13; this is observed runtime evidence, not an assumption from
 older documentation. The catalog signature and disposable trust chain verified.
 The same real Reasons also passed through the controller reader using explicitly
-synthetic ARM envelopes. No custom Azure assignment/report was created or tested.
+synthetic ARM envelopes; that test alone is not an Azure reporting test.
+The separately approved live Azure qualification is recorded below.
 The workflow retains its signed lab package and raw scenario results for seven
 days. Download important evidence before artifact expiration.
 
@@ -99,6 +101,10 @@ It does not assume the assignment's inline `latestAssignmentReport` has the
 same wrapper as the report GET. Generic Compliant/NonCompliant is not a module
 version or proof of absence. A completed report's compliance and detailed custom
 observation must agree.
+Both UUID-only report names and Arc's observed
+`UUID_lowercase-assignment-name` report names are supported. The optional
+suffix must match the complete selected assignment name, including `$pid`;
+unrelated suffixes, query strings and extra path segments are rejected before GET.
 
 | Discover state | Meaning |
 | --- | --- |
@@ -228,6 +234,9 @@ verification and exact tool/module versions. Pass an explicitly selected
 the real `Protect-GuestConfigurationPackage` command. The script creates no
 certificate, modifies no trust store, and never treats the existence of a
 signature as proof that its chain is trusted.
+Use PowerShell 7 for signing as well as building. Windows PowerShell 5.1's
+legacy .NET ZIP writer can emit backslash entry names; structural validation
+deliberately rejects those instead of weakening path-safety checks.
 Host the final immutable package at an approved HTTPS location with reviewed
 access (prefer approved system-assigned identity where supported); do not embed
 secrets/SAS strings in source or app evidence.
@@ -249,6 +258,11 @@ applicability. It neither contacts Azure nor publishes/assigns anything:
     -ExpectedSha256 $hash -ContentUri "https://HOST/CONTAINER/$hash/SqlUpgradeDbatoolsAudit.zip" `
     -PolicyId $reviewedPolicyId -OutputPath C:\AuditBuild\Policy
 ```
+
+The wrapper preserves the generator's full applicability condition, including
+the default-false `IncludeArcMachines` billing opt-in. An approved Arc assignment
+must explicitly set that parameter to the string `"true"`; narrowing to Arc
+must not silently remove this consent gate.
 
 SAS/query credentials are rejected. Give the exact Arc identity Blob Data Reader
 only on the approved package container; do not weaken existing private storage.
@@ -292,11 +306,75 @@ not a quote or proof of entitlement; verify agreement, region/currency, actual
 benefits and hosting/storage charges before assignment. Inventory never enables
 Defender or another paid service to obtain that benefit.
 
-The approved lab must demonstrate real assignment/report-to-Discover round-trip,
-fresh/stale/disconnected/exempt/pending/error states and two SQL instances on one
-host, without changing SQL state. Existing immutable run evidence must survive
-subsequent live refresh. Until that qualification is complete this is partial
-issue #21 delivery, not proof a user can deploy a qualified audit.
+Freshness, disconnected/pending/error/exempt-like missing evidence, report
+identity boundaries, two Engine rows sharing one host, and immutable Discover
+history have focused offline regression coverage. The live demo below establishes
+real Azure assignment, private package download and fresh complete absence on
+one non-SQL host. It does not claim that every transition or two SQL instances
+were exercised live, nor that customer production deployment is qualified.
+
+## Retained maintainer demo
+
+On 2026-12-16 the approved non-SQL `arc-demo-win` machine produced a genuine
+custom Azure report at **14:38:20 UTC**. The report explicitly recorded complete
+collection, empty dbatools/library versions, Windows x64, **LocalSystem** and
+**PowerShell 7.6.9**. The canonical reader interpreted that unchanged report as
+`not-found-in-scope`, not an invented version or a generic compliance inference.
+The isolated CI engine's 7.4.13 version is separate evidence, not this live runtime.
+No dbatools installation, synthetic module fixture or SQL operation was performed.
+
+The deployed controller returned these genuine report facts through its existing
+identity, and authenticated desktop/mobile browser checks confirmed the result,
+Azure report link and served guide using GET-only traffic. Existing saved SQL
+run records, controller configuration, reviewed expert registration/corpus and
+app-setting fingerprints remained unchanged. The intentionally disabled Compute
+guest-agent service was verified **Stopped / Disabled** after qualification.
+
+The user approved retaining the following demo setup:
+
+| Component | Retained scope |
+| --- | --- |
+| Arc target | `rg-arc-demo-services/arc-demo-win` only; no SQL rehearsal host assignment |
+| Policy | Definition `cdf1cd0c-6eab-4b74-983b-7cae6a680821`; assignment `sqlmc21-69243aac` at that exact Arc machine, explicit `IncludeArcMachines=true` |
+| Package | SHA256 `5be397c32bee737af6c63c21f4c65e7c77936aebc07462b4ce83b047143458de`; `Audit`, version 1.0.0, immutable hash-addressed blob |
+| Hosting | `rg-sql-mc21-69243aac/stsqlmca2169243a`, private `audit` container; public endpoint, anonymous blobs and shared keys disabled |
+| Private delivery | `pe-sqlmc21-blob` on the existing demo subnet, with only its account-specific record in the already-linked blob private DNS zone |
+| Package permission | Arc machine identity has exact-container **Storage Blob Data Reader**; temporary operator/guest upload grants were removed |
+| Signing | Demo-only non-exportable private key on the protected demo host; its public certificate trusted only there, expiring 2028-12-16 |
+| Protection | Verified cold OS snapshot `sqlmc21-win-cold-20261216` in the task resource group; original disk identity/security retained |
+
+The demo certificate is not a customer signing authority. Its catalog signature,
+trust chain and payload integrity were verified on the demo host. No global
+certificate-enforcement tag was changed, and signature verification is not
+claimed as an independently enforced estate-wide policy. A legacy signing ZIP's
+separators were normalized before publication; every signed catalog and payload
+byte stayed identical, and structural/catalog checks passed locally and on the
+guest. The published policy references only the final hash above.
+
+For a future presentation:
+
+1. Start the existing Compute VM `rg-arc-demo-onprem/arc-demo-win` using Azure
+   Portal's **Start** action or separately scoped Azure CLI, not inventory.
+   Do not weaken the optional infrastructure helper's ownership/security guards
+   to adopt this pre-existing VM. Wait for the **Arc**
+   connection and a fresh Machine Configuration report. Compute provisioning
+   can lag while its intentionally disabled guest agent is unavailable; do not
+   enable that agent to make the status look healthy.
+2. Use **Refresh Arc inventory**, expand the custom dbatools audit and show its
+   assessment time, bounded scope and Azure assignment/report links. This is
+   periodic Azure-held evidence, not a Run Command launched by Refresh.
+   A disconnected host shows `agent-unavailable`; an old report is not current
+   capability evidence. Starting the VM does not itself make an old report fresh.
+3. Deallocate the VM after the demo to stop idle compute charges. Keep the
+   policy, private delivery, certificate and snapshot for the next demo.
+   The original SQL rehearsal machine and intentionally disabled Compute
+   guest-agent service remain untouched.
+
+Retained Machine Configuration, Private Link, storage and snapshot resources
+can continue to incur charges while the VM is deallocated. Licensing entitlement
+was not established; no Defender plan was enabled to obtain a benefit.
+Renew the demo certificate before expiry, publish a newly validated immutable
+package and review the exact one-machine assignment before changing its hash.
 
 Any future dbatools-dependent action must recheck exact module/dependency
 requirements in its **actual** execution account, architecture and runtime,

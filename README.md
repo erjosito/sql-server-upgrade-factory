@@ -32,6 +32,18 @@ are not guest verification, and selecting a server does not authorize an upgrade
 </details>
 
 <details>
+<summary>Azure Arc: discover guest capabilities without per-refresh guest commands</summary>
+
+![Live Discover workspace showing Azure-held dbatools Machine Configuration observations: four hosts without an assignment and one complete not-found-in-scope assessment.](docs/screenshots/arc-machine-configuration.png)
+
+The approved non-SQL demo host reports genuine, scoped dbatools absence through
+Arc Machine Configuration. Refresh reads Azure-held observations; it does not
+launch fleet guest commands or install modules. Expand the feature view for
+assessment context and Azure assignment/report links.
+
+</details>
+
+<details>
 <summary>Upgrade: inspect installer and restart evidence</summary>
 
 ![Upgrade workspace showing successful SQL Setup with exit 3010, one verified restart, no cumulative update requested and observed build 16.0.1000.6.](docs/screenshots/upgrade.png)
@@ -52,9 +64,11 @@ equivalent workload performance or a tested database restore.
 
 </details>
 
-Screenshots were captured read-only on 2026-12-16 from the deployed app's closed
-2026-12-15 rehearsal. They show historical evidence, not the current engine of the
-subsequently restored server. Subscription identifiers are masked in gray.
+Screenshots were captured read-only on 2026-12-16. The workflow images show the
+deployed app's closed 2026-12-15 rehearsal, not the current engine of the
+subsequently restored server. The Machine Configuration image is a separate
+live snapshot of the retained non-SQL demo, not part of that SQL rehearsal.
+UUID identifiers are masked in gray.
 
 ## Design principle: expose Azure Arc value
 
@@ -605,12 +619,14 @@ reports never establish module absence or execution readiness. The
 and real pinned-toolchain build, signing and policy-generation procedures.
 A Windows CI workflow exercises the package with Microsoft's validator under
 LocalSystem on a disposable hosted runner; its test signing certificate is
-lab-only. Production signing and a separately approved live Arc round-trip
-remain release gates. Discovery installs nothing and assigns no policy.
-The reader and inventory UI were deployed to the maintainer app on 2026-12-16.
-Its live collection showed five hosts without the custom assignment, correctly
-reported as `not-assigned`, not as dbatools absence. The original rehearsal
-records were unchanged; this does not establish a completed guest-policy demo.
+lab-only. A separately approved live Arc audit on the non-SQL `arc-demo-win`
+host produced a genuine complete `not-found-in-scope` report on 2026-12-16,
+using LocalSystem/PowerShell 7.6.9. Its signed Audit package downloads through
+Private Link using the Arc identity, without enabling the Compute guest agent.
+The one-machine policy, private hosting, demo-only signing trust and cold disk
+snapshot are retained for future demos; temporary upload grants were removed.
+See the guide's retained-demo runbook and ongoing cost/production-signing limits.
+Discovery installs nothing, assigns no policy and does not change SQL.
 
 Null, omitted, disabled and unreadable settings remain distinct. API omissions
 never inherit portal defaults. The checks do not run BPA, backup, patching,

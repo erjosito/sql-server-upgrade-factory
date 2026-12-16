@@ -28,11 +28,13 @@ $policy = New-GuestConfigurationPolicy -DisplayName 'Audit dbatools metadata on 
     -ContentUri $ContentUri -LocalContentPath $PackagePath -UseSystemAssignedIdentity `
     -Path $OutputPath -Platform Windows -Mode Audit -IncludeVMSS:$false
 $definition = Get-Content -LiteralPath $policy.Path -Raw | ConvertFrom-Json
-# Retain the tool's metadata and $pid assignment identity, but narrow its VM/VMware applicability.
+$generatedApplicability = $definition.properties.policyRule.if
+# Narrow applicability without discarding the tool's explicit Arc billing opt-in.
 $definition.properties.policyRule.if = @{
     allOf = @(
         @{ field = 'type'; equals = 'Microsoft.HybridCompute/machines' },
-        @{ field = 'Microsoft.HybridCompute/imageOffer'; like = 'windows*' }
+        @{ field = 'Microsoft.HybridCompute/imageOffer'; like = 'windows*' },
+        $generatedApplicability
     )
 }
 if ($definition.properties.policyRule.then.effect -cne 'auditIfNotExists' -or

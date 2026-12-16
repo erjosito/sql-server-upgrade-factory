@@ -33,7 +33,10 @@ $policy = & (Join-Path $PSScriptRoot 'New-AuditPolicy.ps1') -PackagePath $packag
     -ContentUri $uri -PolicyId $id -OutputPath (Join-Path $OutputPath 'policy')
 $definition = Get-Content -LiteralPath $policy.Path -Raw | ConvertFrom-Json
 Assert-Build ($definition.properties.policyRule.if.allOf[0].equals -ceq 'Microsoft.HybridCompute/machines') 'Policy must be Arc-only.'
-Assert-Build ($definition.properties.policyRule.if.allOf.Count -eq 2) 'Unexpected applicability.'
+Assert-Build ($definition.properties.policyRule.if.allOf.Count -eq 3) 'Unexpected applicability.'
+$arcOptIn = $definition.properties.policyRule.if.allOf[2].anyOf[1].allOf[0]
+Assert-Build ($arcOptIn.value -ceq "[parameters('IncludeArcMachines')]" -and $arcOptIn.equals -ceq 'true' -and
+    $definition.properties.parameters.IncludeArcMachines.defaultValue -ceq 'false') 'Arc billing must remain explicitly opt-in.'
 Assert-Build ($definition.properties.policyRule.then.effect -ceq 'auditIfNotExists') 'Policy must never remediate.'
 Assert-Build ($definition.properties.policyRule.then.details.name -match '\$pid') 'Must preserve the supported policy-generated assignment identity.'
 foreach ($invalid in @($uri.Replace('https:', 'http:'), "$uri`?sig=not-a-secret", $uri.Replace($hash, ('0' * 64)))) {

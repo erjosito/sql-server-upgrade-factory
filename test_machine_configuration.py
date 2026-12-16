@@ -102,6 +102,25 @@ class MachineConfigurationTests(unittest.TestCase):
                 self.assertEqual(self.collect()["state"], "unknown")
         self.read.assert_not_called()
 
+    def test_arc_composite_report_id_is_bound_to_the_exact_assignment_name(self):
+        for name in (NAME, NAME + "$pidik33pnud5dqp6"):
+            with self.subTest(name=name):
+                assignment_id = ASSIGNMENT.rsplit("/", 1)[0] + "/" + name
+                report_prefix = assignment_id + "/reports/33333333-3333-4333-8333-333333333333_"
+                report_id = report_prefix + name.lower()
+                self.assignment.update(name=name, id=assignment_id)
+                self.assignment["properties"]["latestReportId"] = report_id
+                self.report["id"] = report_id
+                self.report["properties"]["assignment"]["name"] = name
+                self.read.reset_mock()
+                self.assertEqual(self.collect()["state"], "present")
+                self.read.assert_called_once_with(report_id + "?api-version=" + API)
+                for suffix in ("other-assignment", name + "-other", name + "/extra", name + "?api-version=other"):
+                    self.assignment["properties"]["latestReportId"] = report_prefix + suffix
+                    self.read.reset_mock()
+                    self.assertEqual(self.collect()["state"], "unknown")
+                    self.read.assert_not_called()
+
     def test_missing_pending_failure_exemption_and_disconnected_do_not_prove_absence(self):
         self.assertEqual(self.collect([])["state"], "not-assigned")
         for change, state in (({"latestReportId": None, "complianceStatus": "Pending"}, "pending"),

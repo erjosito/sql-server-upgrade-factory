@@ -146,7 +146,8 @@ def observation(machine_id, assignments, machine_properties, read, errors, clock
         row["state"] = "pending" if properties.get("complianceStatus") == "Pending" else "unknown"
         return row
     if not isinstance(report_id, str) or not re.fullmatch(
-            re.escape(assignment_id) + r"/reports/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+            re.escape(assignment_id) + r"/reports/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+            + r"(?:_" + re.escape(assignment_name) + r")?",
             report_id, re.IGNORECASE):
         return fail("Custom audit latest report identity is outside the exact machine assignment.")
     report = read(report_id + "?api-version=" + API)
