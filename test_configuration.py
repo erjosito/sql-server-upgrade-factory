@@ -181,6 +181,7 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn("monitoring.py", names)
                 self.assertIn("azure_reads.py", names)
                 self.assertIn("arc_features.py", names)
+                self.assertIn("machine_configuration.py", names)
                 self.assertIn("static/arc-features.js", names)
                 self.assertIn("static/monitoring.js", names)
                 self.assertIn("static/favicon.svg", names)

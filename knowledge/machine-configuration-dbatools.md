@@ -1,0 +1,243 @@
+# dbatools discovery through Azure Machine Configuration
+
+## Delivery and qualification boundary
+
+This is **custom Audit source**, not a built-in Machine Inventory feature and
+not a qualified/deployable package release. The Windows x64 DSC source,
+fail-closed local build procedure, offline report reader and Discover renderer
+are provided. No compiled MOF, package ZIP, signature, generated policy definition,
+Azure assignment or end-to-end lab qualification is supplied. The current
+authoring host has PowerShell 7.6.11 but lacks GuestConfiguration and
+PSDesiredStateConfiguration 2.0.7. Local source fixtures are not package validation.
+
+Machine Configuration supplies Azure-held periodic guest observations, avoiding
+fleet Run Command fanout on inventory refresh. Discovery only reads existing
+assignments/reports; it does not enable features, install software, write tags,
+assign policy, grant permissions, run SQL or introduce a second fleet inventory.
+The native executor remains independent of dbatools.
+
+## Source contract and assessed scope
+
+`scripts\machine-configuration\SqlUpgradeAudit` exports class-based DSC resource
+`DbatoolsPresence` version 1.0.0. Configuration/assignment/package name is
+`SqlUpgradeDbatoolsAudit`. `Set()` throws; package mode must be **Audit**.
+
+The audit parses data-only `dbatools.psd1` and `dbatools.library.psd1` manifests
+using `Import-PowerShellDataFile`, without importing dbatools, loading its
+assemblies or evaluating manifest expressions. It checks only these two roots:
+
+| Report label | Windows path |
+| --- | --- |
+| ProgramFiles-WindowsPowerShell | `%ProgramFiles%\WindowsPowerShell\Modules` |
+| ProgramFiles-PowerShell | `%ProgramFiles%\PowerShell\Modules` |
+
+It reads root manifests and at most 32 immediate version directories per
+module/root, with a 1 MiB limit per manifest and 32 distinct returned versions.
+Reparse roots/modules/version directories/manifests, denied reads, malformed
+metadata and exceeded bounds produce incomplete evidence, never absence.
+There is no recursive host scan, user-profile enumeration, network module
+lookup, Windows PowerShell subprocess or dbatools installation.
+
+Presence means dbatools version metadata and dbatools.library metadata were
+found in this scope. Library presence does **not** establish a required/minimum
+dependency match, binary completeness, importability or functionality.
+`ApprovedVersions` is an optional reviewed comma-separated exact-version list,
+fixed at build time. Any intersection qualifies only the version metadata;
+other installed versions are still reported. Empty means no approved-version
+requirement, not all versions approved for execution.
+
+The custom DSC `Reasons` message has code
+`DbatoolsPresence:DbatoolsPresence:ObservationV1`. Its JSON phrase carries
+`schemaVersion: "1"`, `packageVersion: "1.0.0"` (audit source contract version),
+`complete`, `versions`, `approvedVersions`, `dependencyVersions`, the two `roots`
+labels, `runtimeVersion`, `architecture` and `account` (`LocalSystem` or `other`,
+never an account name). These are **custom fields in a reason string**, not
+invented ARM properties. Machine Configuration uses a package-isolated module
+path; the source deliberately does not use that path as host inventory.
+
+## Azure reporting and Discover semantics
+
+The reader reuses the existing cached, budgeted Arc assignment-list GET:
+
+```text
+{fullArcMachineId}/providers/Microsoft.GuestConfiguration/guestConfigurationAssignments?api-version=2024-04-05
+```
+
+It selects the exact named assignment and validates its full machine-scoped
+resource ID and `properties.guestConfiguration.assignmentType == "Audit"`.
+For custom content Azure's `guestConfiguration.version` is not an authoritative
+package version; this reader uses the versioned reason contract instead.
+Null assignmentType is pending (Microsoft documents a temporary null during
+custom policy onboarding). Declared content hash is displayed when returned,
+not cryptographically verified by this reader.
+
+Detailed observations come from a separate supported **HCRP report GET** at
+`properties.latestReportId` with API version `2024-04-05`. It must be beneath
+that exact assignment. The report's `id`, `properties.vm.id` and
+`properties.assignment` names must match. The reader uses
+`properties.details.resources[].reasons[].code/phrase` and `properties.endTime`.
+It does not assume the assignment's inline `latestAssignmentReport` has the
+same wrapper as the report GET. Generic Compliant/NonCompliant is not a module
+version or proof of absence. A completed report's compliance and detailed custom
+observation must agree.
+
+| Discover state | Meaning |
+| --- | --- |
+| not-assigned | Named guest assignment not observed; enablement, applicability and policy exemption unknown |
+| pending | Assignment created/not provisioned, temporary missing mode, or no latest report with Pending |
+| present | Complete in-scope metadata; version requirement, if any, met; library metadata observed |
+| not-found-in-scope | Complete custom report explicitly returned no dbatools versions in the two roots |
+| version-not-qualified | Existing versions reported, none in the reviewed exact-version list |
+| dependencies-not-qualified | dbatools found but library metadata not observed; no import attempted |
+| failed-assessment | Failed/canceled provisioning or incomplete custom audit |
+| agent-unavailable | Arc reports Disconnected/Error; no current capability inferred |
+| stale | Report older than 24 hours; last reported outcome and versions retained as historical observations |
+| unknown | Missing, denied, malformed, inconsistent, unsupported or otherwise unavailable evidence |
+
+The 24-hour freshness threshold is an app display rule, not an Azure SLA.
+Future timestamps over five minutes and missing/invalid/timezone-free end times
+are unknown. Inventory refresh time never makes an old assessment fresh.
+Arc connection health is separately reported; missing connection metadata is
+unknown. Guest-policy exemption and policy-assignment health are not queried
+by this slice: an exempt/missing assignment never means module absent.
+
+Results join by **full Arc machine ID**, not hostname. All Engine rows on that
+host receive the same host observation without additional report reads. The UI
+shows a concise deduplicated host-state summary and expandable genuine versions,
+freshness, exact IDs, source limitations and Azure guest assignment/report links.
+It renders metadata as text and permits only Azure portal provenance links.
+
+Existing bounds remain: 20 hosts, 30 Engines, 80 logical cached resource reads,
+45-second collection budget, four list pages, 32 list rows and 1 MiB per
+response. One additional latest-report GET is used only for an observed custom
+assignment. Azure supports up to 50 assignments/host; this app's smaller list
+bound intentionally leaves over-limit hosts unknown. HTTP 429 is surfaced
+explicitly, without retry storms. Resource caps, denied reads and partial
+coverage leave hosts visible with errors; scope must be narrowed for larger
+estates. Discovery scope is the existing configured Resource Graph scope,
+including its subscription/resource-group or management-group selection,
+followed by exact visible-host ARM reads, not a new global subscription scan.
+
+Azure assessment/upload/policy propagation is asynchronous; no immediate-report
+guarantee is made. This slice reads only the latest referenced report, not a
+report-history crawl, and promises no Azure report-retention period. A missing
+or expired latest report is unknown. Explicitly executing Discover persists
+the observation/provenance through the existing stage-details record. A later
+live `/api/discovery` refresh does not rewrite previous run evidence. The
+per-collection cache is disposable and no authoritative inventory database is
+added.
+
+## Package and policy preparation (not executed automatically)
+
+Use an isolated, approved Windows x64 authoring/test machine. Follow Microsoft's
+authoring prerequisites: PowerShell 7, PSDesiredStateConfiguration **2.0.7** for
+Windows and a reviewed/pinned GuestConfiguration release with its Az dependencies.
+Do not install these onto the pilot or a shared controller as part of discovery.
+
+Run local source tests without these authoring modules:
+
+```powershell
+pwsh -NoProfile -File .\scripts\machine-configuration\Test-AuditSource.ps1
+```
+
+After separately preparing the supported authoring toolchain, build into a new,
+explicit output directory (do not use the repository root):
+
+```powershell
+.\scripts\machine-configuration\Build-Audit.ps1 -OutputPath C:\AuditBuild\SqlUpgradeDbatoolsAudit
+# Optional reviewed exact versions:
+.\scripts\machine-configuration\Build-Audit.ps1 -OutputPath C:\AuditBuild\ReviewedAudit -ApprovedVersions '2.5.0'
+```
+
+The script does not restore dependencies, contact Azure or test/install the
+guest agent. It compiles the DSC configuration, renames `localhost.mof` to
+`SqlUpgradeDbatoolsAudit.mof`, and calls the actual
+`New-GuestConfigurationPackage -Type Audit` tool. Inspect its generated
+metaconfig, MOF, modules, mode and name; do not hand-construct a ZIP or assume
+this source's version proves the tool's generated artifact version.
+The official package limit is 100 MiB uncompressed.
+
+Microsoft's `Get-GuestConfigurationPackageComplianceStatus -Path <built.zip>`
+installs a local Machine Configuration agent on first use and requires
+elevation. Run it **only on the separately approved disposable test host**,
+not this shared environment. Validate under LocalSystem and the bundled
+PowerShell engine, with present, absent, unqualified, missing library,
+invalid manifest, directory-limit and alternate-context fixtures. Confirm
+`Test`/`Get`, Reasons round-trip and no mutation. Never invoke
+`Start-GuestConfigurationPackageRemediation` for this Audit.
+
+Before release, review/sign using Microsoft's custom-package signing procedure
+and the approved certificate/process; record final artifact hash, signature
+verification and exact tool/module versions. This work has not signed content.
+Host the final immutable package at an approved HTTPS location with reviewed
+access (prefer approved system-assigned identity where supported); do not embed
+secrets/SAS strings in source or app evidence.
+
+Generate the policy definition with the real supported
+`New-GuestConfigurationPolicy` command after package validation, using a stable
+reviewed `PolicyId` GUID, actual `ContentUri`, `Platform Windows`, `Mode Audit`,
+`PolicyVersion '1.0.0'`, display/description and a local output `Path`.
+It emits the Guest Configuration metadata and AuditIfNotExists definition.
+Review generated applicability: explicitly restrict to approved
+`Microsoft.HybridCompute/machines`, Windows x64 hosts and the named
+subscription/RG/machine scope. Do not accidentally include Azure Compute VMs.
+No generated policy JSON is included here because the required real package
+and toolchain are unavailable; placeholder content hashes/URIs are not a
+qualified policy artifact.
+
+## Explicit approval required for live qualification
+
+Before any live step, obtain approval identifying exact Arc resource IDs,
+subscription/RG, policy definition/assignment IDs and exemptions, immutable
+package hash/signing identity, hosting/network access, any storage/role changes,
+licensing/cost ceiling, test period, rollback and cleanup ownership.
+
+For this pilot use the **Arc Connected Machine agent's Machine Configuration
+path**, not Azure Compute guest-agent enablement or VM extensions. Preserve
+the intentionally disabled Compute guest agent. Verify supported OS/agent,
+Machine Configuration service health, package download and Azure reporting
+connectivity. Inspect policy scope, exclusions/exemptions and assignment state;
+an Arc registration alone does not prove assessment health.
+
+Read-only controller access needs the relevant HybridCompute machine reads and
+`Microsoft.GuestConfiguration/guestConfigurationAssignments/read` plus
+`Microsoft.GuestConfiguration/guestConfigurationAssignments/reports/read` at
+the selected scope; confirm current RBAC provider operations before granting
+anything. Resource Graph discovery retains its existing scoped permissions.
+Policy definition/assignment publication, package hosting and any identity/role
+grants belong to a separately authorized operator, not the inventory reader.
+Do not automatically grant Contributor or Owner.
+
+Arc core inventory is free; Machine Configuration is an add-on with applicable
+per-server charges unless an entitlement covers it. The official Arc pricing
+page currently lists Azure Policy Guest Configuration and CTI at **USD 6/server/month**
+(USD 0.009/server/hour), with inclusion under Defender for Servers Plan 2 and
+eligible Windows Server licensing benefits. These are published estimates,
+not a quote or proof of entitlement; verify agreement, region/currency, actual
+benefits and hosting/storage charges before assignment. Inventory never enables
+Defender or another paid service to obtain that benefit.
+
+The approved lab must demonstrate real assignment/report-to-Discover round-trip,
+fresh/stale/disconnected/exempt/pending/error states and two SQL instances on one
+host, without changing SQL state. Existing immutable run evidence must survive
+subsequent live refresh. Until that qualification is complete this is partial
+issue #21 delivery, not proof a user can deploy a qualified audit.
+
+Any future dbatools-dependent action must recheck exact module/dependency
+requirements in its **actual** execution account, architecture and runtime,
+retain private evidence and require separate operation approval. Audit
+compliance grants no SQL access and bypasses no concurrency/lease/safety gate.
+Installation and scoped on-demand fallback remain separate issue #20 work.
+
+## Verified official references
+
+- [Authoring environment](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/how-to/develop-custom-package/1-set-up-authoring-environment)
+- [Create package](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/how-to/develop-custom-package/2-create-package)
+- [Test package and local-agent installation](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/how-to/develop-custom-package/3-test-package)
+- [DSC Reasons and isolated runtime](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/whats-new/psdsc-in-machine-configuration)
+- [Custom policy generation](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/how-to/create-policy-definition)
+- [Assignment lifecycle and custom version semantics](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/concepts/assignments)
+- [HCRP assignment GET schema](https://learn.microsoft.com/en-us/rest/api/guestconfiguration/guest-configuration-hcrp-assignments/get?view=rest-guestconfiguration-2024-04-05)
+- [HCRP report GET schema](https://learn.microsoft.com/en-us/rest/api/guestconfiguration/guest-configuration-hcrp-assignment-reports/get?view=rest-guestconfiguration-2024-04-05)
+- [Service limits and supported OS](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/overview/01-overview-concepts)
+- [Arc pricing and entitlements](https://azure.microsoft.com/en-us/pricing/details/azure-arc/core-control-plane/)

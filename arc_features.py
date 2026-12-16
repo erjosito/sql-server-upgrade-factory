@@ -9,6 +9,7 @@ from azure.core.exceptions import ClientAuthenticationError
 from azure_reads import AzureReads
 from factory import GateError, now
 from monitoring import _id
+from machine_configuration import observation as dbatools_observation
 
 SQL_API = "2026-01-01"
 NOTICE = ("Configuration observations only, not verified operation, ingestion, backup success, restore "
@@ -33,6 +34,7 @@ HOST_FEATURES = (
     ("esu", "Extended Security Updates profile"),
     ("guest-configuration", "Machine configuration / native inventory"),
     ("defender-plan", "Subscription Defender for SQL plan"),
+    ("dbatools-audit", "dbatools custom Machine Configuration audit"),
 )
 STREAMS = {"Microsoft-Perf", "Microsoft-InsightsMetrics", "Microsoft-Event", "Microsoft-Syslog",
            "Microsoft-OtelPerfMetrics", "Microsoft-ConfigurationData", "Microsoft-ConfigurationDataV2",
@@ -262,6 +264,7 @@ class ArcFeatures:
              "nativeMachineInventory": [{"complianceStatus": _text(row.get("complianceStatus")),
                                          "provisioningState": _text(row.get("provisioningState"))} for row in native]},
             "Native machine inventory is distinct from CTI. Policy compliance does not establish SQL upgrade readiness."))
+        result["features"].append(dbatools_observation(identity, assignments, properties, self._read, self.errors))
         pricing_id = "/subscriptions/" + identity.split("/")[2] + "/providers/Microsoft.Security/pricings/SqlServerVirtualMachines"
         pricing = self._get_resource(pricing_id, "2024-01-01")
         plan = _object((pricing or {}).get("properties"))
@@ -288,6 +291,15 @@ class ArcFeatures:
                         self.errors.append({"resource": item.get("id"), "message": message})
                         item["arcFeatures"] = {"features": [_row(key, title) for key, title in definitions],
                                                "errors": [message]}
+        hosts = {item["id"].casefold(): item for item in result.get("machines", [])
+                 if _id(item.get("id"), "Microsoft.HybridCompute/machines")}
+        for item in result.get("instances", []):
+            host = hosts.get(str(item.get("machineResourceId", "")).casefold())
+            feature = next((row for row in (host or {}).get("arcFeatures", {}).get("features", [])
+                            if row["id"] == "dbatools-audit"), None)
+            item["dbatoolsAudit"] = copy.deepcopy(feature or _row(
+                "dbatools-audit", "dbatools custom Machine Configuration audit",
+                limits="No exact Arc host observation in this snapshot; no guest probe was run."))
         result["arcFeatureCollection"] = {
             "collectedAt": now(), "notice": NOTICE, "errors": self.errors, "resourceReads": self.reads,
             "status": "incomplete" if any(item.get("arcFeatures", {}).get("errors")

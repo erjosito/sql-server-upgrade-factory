@@ -32,6 +32,8 @@ class AzureReads:
                                      allow_redirects=False, stream=True) as response:
             if response.status_code != 200:
                 status = response.status_code
+                if status == 429:
+                    raise GateError("Azure evidence throttled (HTTP 429); refresh later or narrow scope. No automatic retry.")
                 raise GateError(("Azure evidence access denied" if status in (401, 403) else "Azure evidence request failed")
                                 + f" (HTTP {status}); verify scoped read/query access and connectivity.")
             data = bytearray()

@@ -32,3 +32,22 @@ const historical = new Element("div");
 window.FactoryArcFeatures.render(historical, {instances: [], machines: []});
 assert.match(text(historical), /not collected in this snapshot/);
 console.log("PASS: actual Arc feature renderer, unknown/disabled/eligibility, exact IDs, history and XSS safety");
+const audits = new Element("div");
+const audit = {id: "dbatools-audit", state: "stale", title: "dbatools audit", facts: {
+  machineResourceId: "/full/machine", versions: ["2.5.0"], evaluatedAt: "2026-12-01",
+  assignmentLink: "https://portal.azure.com/#resource/full/assignment",
+  reportLink: "javascript:alert(1)"
+}, limitations: "Not execution readiness."};
+window.FactoryArcFeatures.render(audits, {
+  ...snapshot,
+  instances: [1, 2].map(value => ({id: `/full/engine${value}`, dbatoolsAudit: audit,
+    arcFeatures: {features: []}})),
+  machines: [{id: "/full/machine", arcFeatures: {features: [audit]}}]
+});
+assert.match(text(audits), /dbatools host audit: 1 stale/);
+assert.match(text(audits), /versions 2.5.0/);
+const links = nodes(audits).filter(item => item.tag === "a" && item.href?.startsWith("https:"));
+assert.equal(links.length, 1, "Unsafe/nonportal links must never be rendered.");
+assert.equal(links[0].href, audit.facts.assignmentLink);
+assert.equal(links[0].rel, "noopener noreferrer");
+console.log("PASS: deduplicated exact-host audit summary, genuine versions, freshness and safe provenance links");
