@@ -15,11 +15,11 @@ From Arc inventory to an approved upgrade and evidence-backed validation, the
 workspace keeps native SQL checks separate from application, performance and
 recovery acceptance.
 
-![Validation workspace showing 17 of 17 native checks passed, accepted component scope, and application, performance and restore evidence still outstanding.](docs/screenshots/validate.png)
+![SQL Server Upgrade Factory workspace showing the seven stages: Discover, Assess, Plan, Prepare, Upgrade, Validate and Sign off, with the recorded source and selected upgrade target.](docs/screenshots/workspace.png)
 
-**Validate:** the recorded SQL Server 2019 to 2022 RTM rehearsal passed its native
-checks and resolved its component-owner gate. That does not establish application
-acceptance, equivalent workload performance or a tested database restore.
+**One workflow, seven stages:** discover the estate, assess prerequisites, plan
+the change, prepare recovery evidence, upgrade, validate and sign off with an
+explicit acceptance scope.
 
 <details>
 <summary>Discover: browse Arc-reported inventory</summary>
@@ -41,6 +41,17 @@ the required restart and exact observed build rather than just a success badge.
 
 </details>
 
+<details>
+<summary>Validate: distinguish native checks from workload acceptance</summary>
+
+![Validation workspace showing 17 of 17 native checks passed, accepted component scope, and application, performance and restore evidence still outstanding.](docs/screenshots/validate.png)
+
+The recorded SQL Server 2019 to 2022 RTM rehearsal passed its native checks and
+resolved its component-owner gate. That does not establish application acceptance,
+equivalent workload performance or a tested database restore.
+
+</details>
+
 Screenshots were captured read-only on 2026-12-16 from the deployed app's closed
 2026-12-15 rehearsal. They show historical evidence, not the current engine of the
 subsequently restored server. Subscription identifiers are masked in gray.
@@ -59,7 +70,7 @@ for the repository-wide guidance that applies to all coding sessions.
 
 | Capability | Boundary |
 |---|---|
-| Discovery | Public Azure, one explicitly configured subscription or management group, optionally filtered to one resource-group name. Azure Arc machine and SQL extension inventory only. |
+| Discovery | Public Azure, one explicitly configured subscription or management group, optionally filtered to one resource-group name. Arc machine/SQL inventory and existing Azure-held feature/audit observations; no discovery-time guest commands. |
 | Server assignment | Select 1-400 actual Engine resource IDs into independent immutable native target runs. Full Engine/machine IDs, default instance, discovery scope and collection time are retained. Historical planning records remain nonexecutable. |
 | Assessment intake | Private, append-only UTF-8 JSON originals, SHA256 and operator-declared scope. Narrow recognition of one SSMS SQL Server 2022 export format is not general compatibility certification. |
 | Planning | Select an implemented target release/build when creating runs or rollout waves; read-only references identify unimplemented paths. Waves do not execute upgrades; selected native runs use separately approved stages. |
@@ -586,6 +597,15 @@ including native machine inventory, and the subscription Defender for SQL plan.
 CTI is not native machine inventory. Subscription security coverage is not
 proof that a particular SQL instance is protected.
 
+When the named custom dbatools Audit assignment already exists, Discover can
+read its latest Machine Configuration report and show bounded module-version
+metadata, assessment time, scope and provenance. Missing, stale or unreadable
+reports never establish module absence or execution readiness. The
+[custom audit guide](knowledge/machine-configuration-dbatools.md) includes source
+and build/onboarding procedures, not a qualified deployment-ready package:
+supported build/signing and a separately approved live Arc round-trip remain
+outstanding. Discovery installs nothing and assigns no policy.
+
 Null, omitted, disabled and unreadable settings remain distinct. API omissions
 never inherit portal defaults. The checks do not run BPA, backup, patching,
 vulnerability assessment, guest commands, workspace queries or feature setup.
@@ -594,7 +614,7 @@ protection. Database-specific overrides, backup history, TDE keys and an actual
 restore rehearsal still require separate evidence and existing recovery gates.
 
 The controller needs scoped read access to SQL instances, machines/extensions,
-DCR associations/rules, guest configuration assignments and subscription SQL
+DCR associations/rules, guest configuration assignments/reports and subscription SQL
 Defender pricing. Denied/unsupported/malformed resources remain explicitly
 unknown without discarding the base estate inventory. Configuration collection
 is supplemental and does not change stage pass/fail or native authorization.
