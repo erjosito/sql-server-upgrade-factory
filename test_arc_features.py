@@ -157,9 +157,10 @@ class ArcFeaturesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "factory.db")
             self.azure.discover.return_value = self.snapshot
+            self.azure.target_inventory.return_value = self.snapshot
             factory = Factory(store, self.azure)
             self.addCleanup(factory.pool.shutdown)
-            checks, details = factory.execute_stage("discover", {"kind": "instance-upgrade-v1"})
+            checks, details = factory.execute_stage("discover", {"kind": "target-instance-upgrade-v1"})
             self.assertEqual(checks[0]["status"], "pass")
             self.assertEqual(self.rows(details)["backup"]["state"], "enabled")
             with patch.dict("os.environ", {"FACTORY_PASSWORD": "test-only", "FACTORY_EXECUTION_ENABLED": "false"}):

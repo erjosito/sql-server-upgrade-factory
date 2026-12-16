@@ -35,13 +35,15 @@ class ConnectivityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.temp.name) / "factory.db")
-        self.run = self.store.create()
+        from test_engine_factory import selected_run
+        self.run = selected_run(self.store)
         self.azure = Mock()
         self.azure.guest.return_value = {"host": SOURCE, "callerSnapshot": snapshot(), "arcCommand": "actual-command"}
         self.service = Connectivity(self.store, self.azure)
 
         @contextmanager
-        def lock(_run_id):
+        def lock(_run_id, target):
+            self.assertEqual(target, self.run["targets"][0])
             yield
         self.azure.execution_lock.side_effect = lock
 
@@ -117,7 +119,8 @@ class ConnectivityTests(unittest.TestCase):
             with self.subTest(change=change):
                 run = copy.deepcopy(self.run)
                 run.update(change)
-                self.store.save(run)
+                with self.store.connect() as db:
+                    db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(run), run["id"]))
                 self.assertFalse(self.service.get(run["id"])["captureAllowed"])
                 with self.assertRaises(GateError):
                     self.service.capture(run["id"])

@@ -69,8 +69,10 @@ class FactoryTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_current_connectivity_http_auth_csrf_busy_case_and_full_failure_dto(self):
+        from test_engine_factory import selected_run
+        self.run = selected_run(self.store)
         azure = Mock()
-        azure.execution_lock.side_effect = lambda _: nullcontext()
+        azure.execution_lock.side_effect = lambda _, target: nullcontext()
         azure.guest.side_effect = UncertainExecution("private-transport-error")
         with patch.dict("os.environ", {"FACTORY_PASSWORD": "test-only", "FACTORY_EXECUTION_ENABLED": "false",
                                       "FACTORY_EXAMPLES_ENABLED": "true"}):
@@ -124,6 +126,8 @@ class FactoryTests(unittest.TestCase):
             app.extensions["factory"].pool.shutdown()
 
     def test_diagnostics_http_auth_readonly_capture_guards_failure_dto_and_protected_download(self):
+        from test_engine_factory import selected_run
+        self.run = selected_run(self.store)
         azure = Mock()
         azure.collect_postmortem.side_effect = UncertainExecution("private-collector-transport")
         with patch.dict("os.environ", {"FACTORY_PASSWORD": "test-only", "FACTORY_EXECUTION_ENABLED": "false",
@@ -553,7 +557,7 @@ class FactoryTests(unittest.TestCase):
             data = response.json
             selected = next(c for c in data["candidates"] if c["id"] == data["selectedCandidateId"])
             self.assertEqual(selected["targetBuild"], TARGET_BUILD)
-            self.assertTrue(selected["executionAvailable"])
+            self.assertFalse(selected["executionAvailable"], "Historical pilot capabilities must not authorize execution")
             self.assertEqual(selected["eligibility"]["customAssessment"], "blocked")
             self.assertEqual(selected["eligibility"]["nativeSetupRules"], "unknown")
             self.assertEqual(selected["eligibility"]["ssmsUpgradeAssessment"], "unknown")
@@ -564,7 +568,7 @@ class FactoryTests(unittest.TestCase):
                 if candidate["id"] != data["selectedCandidateId"]:
                     self.assertEqual(candidate["eligibility"]["targetSpecificAssessment"], "required")
                     if candidate.get("targetBuild") == "16.0.1000.6":
-                        self.assertTrue(candidate["executionAvailable"])
+                        self.assertFalse(candidate["executionAvailable"])
                         self.assertFalse(candidate["requiresPatch"])
                         self.assertTrue(candidate["warning"])
                     else:

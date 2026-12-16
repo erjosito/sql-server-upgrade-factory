@@ -21,7 +21,6 @@ GUEST_FILES = ("instance-stage.ps1", "postmortem.ps1", "telemetry-evidence.ps1",
 EXAMPLE_FILES = tuple(Path("examples") / "orders" / name for name in ("app.py", "README.md", "requirements.txt"))
 SETTING_NAMES = {
     "AZURE_SUBSCRIPTION_ID", "FACTORY_ARC_RESOURCE_GROUP", "FACTORY_SOURCE_HOST",
-    "FACTORY_COMPUTE_RESOURCE_GROUP", "FACTORY_OWNER_ID", "FACTORY_LOCATION",
     "FACTORY_STORAGE_ACCOUNT",
     "FACTORY_MANAGEMENT_GROUP_ID", "FACTORY_EXECUTOR_SUBSCRIPTION_ID",
 }

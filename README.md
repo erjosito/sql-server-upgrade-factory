@@ -64,7 +64,7 @@ for the repository-wide guidance that applies to all coding sessions.
 | Assessment intake | Private, append-only UTF-8 JSON originals, SHA256 and operator-declared scope. Narrow recognition of one SSMS SQL Server 2022 export format is not general compatibility certification. |
 | Planning | Select an implemented target release/build when creating runs or rollout waves; read-only references identify unimplemented paths. Waves do not execute upgrades; selected native runs use separately approved stages. |
 | Expert | Optional customer-registered Foundry prompt agent with reviewed Markdown grounding and strict corpus/version/citation guards. No registration is shipped. |
-| Native executor | Inventory-selected Arc machines or the existing fixed disposable pilot: Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to selected SQL Server 2022 Developer RTM (`16.0.1000.6`) or CU28 (`16.0.4325.4`). Every target executes independently with explicit approval. |
+| Native executor | Inventory-selected Arc machines: Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to selected SQL Server 2022 Developer RTM (`16.0.1000.6`) or CU28 (`16.0.4325.4`). Every target executes independently with explicit approval. Legacy pilot runs are historical only. |
 
 Choose the release/build in **New upgrade run** before assessment. RTM runs only
 the major-version installer (plus any required restart); CU28 also stages and
@@ -385,9 +385,13 @@ alone are not disaster recovery. Selected runs cannot invoke lab reset:
 recovery is the explicitly approved manual DBA restore boundary.
 
 Historical `assessment-planning-v1` and imported snapshots remain
-nonexecutable and are not migrated. The legacy empty-body pilot creation path
-retains its lab ownership and checkpoint behavior. Standalone live-connectivity
-and manual postmortem capture endpoints remain pilot-only; selected native
+nonexecutable and are not migrated. Legacy `instance-upgrade-v1` runs are also
+historical: native stages, diagnostics and continuation are blocked, including
+prepared or partly upgraded runs. Retain their jobs, checkpoints and exports;
+create a fresh inventory-selected run rather than changing old kinds or outcomes.
+The empty-body compatibility creation path creates only a nonexecutable historical
+pilot draft. Standalone live-connectivity and manual postmortem capture endpoints
+require an inventory-selected target and do not grant legacy execution authority; selected native
 Assess/Validate capture their own scoped telemetry and automatic postmortems.
 Engine smoke validation on selected machines is a metadata transaction, not
 an application write test or business acceptance. This implementation was
@@ -395,31 +399,27 @@ validated offline only; it is not production certification.
 
 ## Evidence, networking and optional executor configuration
 
-Discovery/planning requires no VM, SQL credentials or guest access. For the
-existing experimental executor only, an authorized administrator must separately
-configure and approve all of:
+Discovery/planning requires no VM, SQL credentials or guest access. The supported
+inventory-selected executor needs private evidence/control storage and explicit
+execution enablement. Target subscription, Arc location and exact machine/Engine
+identities come from revalidated Azure inventory, not Compute configuration.
 
 | Setting | Meaning |
 |---|---|
-| `FACTORY_SOURCE_HOST` | Exact Windows/Arc machine name, at most 15 characters. |
-| `FACTORY_EXECUTOR_SUBSCRIPTION_ID` | Native VM/Arc subscription. Required with MG discovery; otherwise defaults to discovery subscription. |
-| `FACTORY_ARC_RESOURCE_GROUP` | Native Arc machine RG; also an explicit discovery filter when set. |
-| `FACTORY_COMPUTE_RESOURCE_GROUP` | Existing disposable Azure VM and checkpoint resource RG. |
-| `FACTORY_OWNER_ID` | New customer-controlled nonzero UUID matching ARM `factoryOwner` tags and the guest ownership marker. |
-| `FACTORY_LOCATION` | Azure region of the existing native resources. No region is assumed. |
+| `FACTORY_SOURCE_HOST` | Optional historical pilot identity, retained for same-host lock aliasing. Not selected execution authorization. |
+| `FACTORY_EXECUTOR_SUBSCRIPTION_ID` | Optional historical pilot subscription/lock identity; not needed for inventory-selected execution. |
+| `FACTORY_ARC_RESOURCE_GROUP` | Optional discovery filter and historical pilot identity. |
 | `FACTORY_STORAGE_ACCOUNT` | Customer private Blob evidence/control account. |
-| `FACTORY_LAB_ENABLED` | Exact `true` explicitly opts into fixed guest/Compute operations on a disposable lab, including read-only diagnostics. Default `false`. |
-| `FACTORY_EXECUTION_ENABLED` | Exact `true` enables native pipeline submission. Default `false`. Selected targets do not require lab opt-in; the legacy pilot still does. |
+| `FACTORY_LAB_ENABLED` | Legacy bootstrap flag, default `false`; cannot enable pilot execution or controller Compute operations. |
+| `FACTORY_EXECUTION_ENABLED` | Exact `true` enables selected-target pipeline submission. Default `false`. |
 
-Do not tag an existing production server as disposable to bypass these guards.
-The app does not create the guest ownership marker
-`C:\ProgramData\SqlUpgradeFactory\owned-lab.json`. A customer-controlled
-disposable image would need `machine` and `factoryOwner` matching configuration,
-with ACLs preventing unprivileged replacement. Existing fixture ownership must
-match too; a database is never adopted merely because it has the expected name.
-No lab-creation or Arc-onboarding script is supplied here.
+`FACTORY_COMPUTE_RESOURCE_GROUP`, `FACTORY_OWNER_ID` and `FACTORY_LOCATION`
+are deprecated legacy inputs, not prerequisites; deployment settings reject them.
+Keep historical pilot identity settings until old uncertain work is resolved so
+cross-controller lock aliases still match. No tagging or ownership marker can
+re-enable the retired pilot path. No lab-creation or Arc-onboarding script is supplied.
 
-The controller's native identity needs source-only Arc machine/read and
+The controller's native identity needs exact selected Arc SQL Engine/read, Arc machine/read and
 Run Command read/write/delete permissions. Guest Run Command runs privileged
 fixed PowerShell, not a sandbox: local Windows administration, SQL `sysadmin`,
 Setup rights, permitted media downloads and Microsoft license acceptance are
@@ -430,14 +430,31 @@ bootstrap when needed to keep the transmitted script below 28 KiB. The guest
 expands it in memory; evidence URLs remain protected parameters, not script
 text. Scripts still exceeding that bound are rejected before submission.
 
-The native Prepare path also needs scoped VM read/start/deallocate/restart/write,
-instanceView and Compute operation reads, plus disk/snapshot read/write within
-the dedicated disposable RG. These are powerful lab-only rights, never required
-for estate discovery. Its cold checkpoint supports OS-disk-only SQL state and
-requires SQL stop plus VM deallocation. It is not a customer backup strategy.
-If quiesce fails with a proven-terminal guest result, Prepare attempts to resume
-SQL services without creating a checkpoint. An uncertain quiesce is not replayed
-or followed by a competing guest command.
+The controller requires **no Azure Compute permissions** for any supported SQL
+stage. Azure VM ownership checks, cold snapshot, deallocation/start, disk-copy/reset,
+operation reconciliation and narrowly scoped cleanup are standalone operator tools
+in [`operator_tools`](operator_tools/README.md), excluded from the deployment
+allowlist. The controller never imports, invokes or exposes them. Infrastructure
+permissions belong only to a separately approved operator identity, never an app
+prerequisite. Arc-native guest-OS restart and SQL service verification remain in
+the app; they do not depend on Azure VM power management.
+
+Operators on other clouds, hypervisors or physical servers supply an equivalent
+protection runbook without changing the SQL executor. Optional supplementary
+evidence can be recorded via authenticated, CSRF-protected
+`POST /api/runs/<id>/infrastructure-protection`. Supply exactly `approved:true`,
+`target` (the unchanged complete assigned target object), `actor`, `changeReference`,
+timezone-aware `capturedAt`/`verifiedAt`, `protectedScope`, `evidenceReference`,
+`evidenceSha256` (64 lowercase hex characters), `limitations` and `recoveryProcedure`.
+Times must be ordered and not future-dated; references are immutable operator
+attestations, not independently fetched or verified. Record complete protected
+disks/state, consistency and coverage exclusions, provenance/digests, capacity and
+recovery steps. Inspect freshness again before execution; absent/stale observations
+remain unknown. This does not satisfy or bypass digest-bound SQL backup recovery
+readiness, off-host protection, test restoration or post-write failback acceptance.
+The prior completed live rehearsal used an Azure-hosted pilot, not genuinely
+external on-premises infrastructure. External scripts and non-Azure-host execution
+remain offline/mock-qualified only; a live protected test needs separate approval.
 
 Use a private `factory-evidence` Blob container, disable anonymous access,
 shared keys and public storage networking, and arrange private endpoint/DNS and
@@ -470,7 +487,7 @@ Inspect exact Arc commands, guest processes and Compute operations first.
 After a terminal Arc command, the controller waits up to fifteen minutes for its
 deletion to return 404 before continuing. An accepted DELETE is not completed
 cleanup; a deletion that remains pending blocks further guest execution.
-Read-only ARM requests, including Compute operation-status polling, make at most
+Controller read-only ARM requests make at most
 four attempts for connection/timeouts and HTTP 408/429/500/502/503/504 failures.
 Authorization/not-found errors and all ARM mutations are never automatically
 retried; an exhausted read remains an explicit failure.

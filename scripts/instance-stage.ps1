@@ -290,14 +290,6 @@ IF NOT EXISTS(SELECT 1 FROM msdb.dbo.sysjobs WHERE name=N'FactoryUpgradeSentinel
                 }
             } finally { Dismount-DiskImage -ImagePath $iso }
         }
-        'quiesce' {
-            if ($selectedTarget) { throw 'Disposable checkpoint quiesce is unavailable for selected targets.' }
-            if ($v.major -ne 15) { throw 'Checkpoint source must be SQL Server 2019.' }
-            $connection.Close()
-            Stop-Service SQLSERVERAGENT -Force
-            Stop-Service MSSQLSERVER -Force
-            $result = @{sqlStopped=((Get-Service MSSQLSERVER).Status -eq 'Stopped')}
-        }
         'request-reboot' {
             $before = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')
             $requested = [DateTime]::UtcNow

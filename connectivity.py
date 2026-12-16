@@ -28,12 +28,13 @@ ROW_FIELDS = (
 def _eligibility(run):
     if run.get("archived") or run.get("closeout") or "previewSnapshot" in run or run.get("readOnly"):
         return "Archived or imported read-only records cannot capture live connectivity."
-    if run.get("kind") != KIND or run.get("source") != SOURCE:
-        return "Live connectivity is restricted to the fixed, ownership-checked pilot."
-    targets = run.get("targets")
-    if (not isinstance(targets, list) or len(targets) != 1 or not isinstance(targets[0], dict)
-            or targets[0].get("server") != SOURCE or targets[0].get("instance") != "MSSQLSERVER"):
-        return "The recorded target must be the fixed pilot default instance."
+    from targets import TARGET_KIND, assignment
+    if run.get("kind") != TARGET_KIND:
+        return "Legacy pilot connectivity is historical only; create a fresh inventory-selected run."
+    try:
+        assignment(run)
+    except GateError:
+        return "Invalid selected target identity; no pilot fallback is permitted."
     if run.get("recovery"):
         return "Reset runs are historical records and cannot capture current connectivity."
     return None
@@ -75,9 +76,9 @@ def _relation(run, captured):
     return "unknown"
 
 
-def _snapshot(result):
-    if result.get("host") != SOURCE:
-        raise GateError("The returned connectivity evidence host does not match the fixed pilot.")
+def _snapshot(result, run):
+    if result.get("host") != run["source"]:
+        raise GateError("The returned connectivity evidence host does not match the selected target.")
     snapshot = result.get("callerSnapshot")
     if not isinstance(snapshot, dict) or snapshot.get("schemaVersion") != 1:
         raise GateError("Invalid connectivity snapshot schema.")
@@ -175,7 +176,7 @@ class Connectivity:
                 raise GateError("Native work is running or uncertain. No connectivity guest command was submitted.")
             requested = now()
             observation = {
-                "id": observation_id, "jobId": job_id, "schemaVersion": 1, "runId": run_id, "sourceHost": SOURCE,
+                "id": observation_id, "jobId": job_id, "schemaVersion": 1, "runId": run_id, "sourceHost": run["source"],
                 "instance": "MSSQLSERVER", "kind": "active_session_snapshot", "status": "running",
                 "requestedAtUtc": requested, "relationToUpgrade": "unknown", "callerSnapshot": None,
             }
@@ -186,10 +187,10 @@ class Connectivity:
         failed = False
         uncertain = False
         try:
-            # The normal guest executor still enforces the original Azure/guest ownership guards.
-            with self.azure.execution_lock(run_id):
+            from targets import assignment
+            with self.azure.execution_lock(run_id, assignment(run)):
                 result = self.azure.guest("caller-snapshot", run)
-                snapshot = _snapshot(result)
+                snapshot = _snapshot(result, run)
                 observation.update(
                     status="captured" if snapshot["status"] in ("captured", "empty_snapshot") else "unavailable",
                     callerSnapshot=snapshot, relationToUpgrade=_relation(run, snapshot["capturedAtUtc"]),

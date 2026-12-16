@@ -189,8 +189,9 @@ class ApplicationWorkflowTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             self.headers = {"X-CSRF-Token": session["csrf"]}
         self.run = recorded_run()
-        created = self.store.create()
-        self.run["id"] = created["id"]
+        from test_engine_factory import selected_run
+        created = selected_run(self.store)
+        self.run.update({key: created[key] for key in ("id", "created", "kind", "source", "targets", "selection")})
         self.store.save(self.run)
         self.service = self.app.extensions["application_tests"]
         self.url = f"/api/runs/{created['id']}/application-tests"
@@ -377,10 +378,10 @@ class ApplicationWorkflowTests(unittest.TestCase):
         self.assertTrue(any(row["id"] == "database-integrity" for row in checks))
 
     def test_reapproval_requires_real_validate_rerun_before_signoff_and_completed_run_is_frozen(self):
-        from test_engine_factory import Lab
+        from test_engine_factory import Lab, selected_run
         factory = self.app.extensions["factory"]
         factory.azure = Lab()
-        self.run = self.store.create()
+        self.run = selected_run(self.store)
         self.url = f"/api/runs/{self.run['id']}/application-tests"
 
         def execute(stage, approved=False):
@@ -391,6 +392,9 @@ class ApplicationWorkflowTests(unittest.TestCase):
             return saved
 
         for stage in ("discover", "assess", "plan", "prepare", "upgrade", "validate"):
+            if stage == "upgrade":
+                self.store.approve_recovery(self.run["id"], {"approved": True, **{key: "DBA reference" for key in
+                    ("backupEvidence", "restoreTestEvidence", "keyRecoveryEvidence", "recoveryPlan")}})
             self.run = execute(stage, stage in ("prepare", "upgrade"))
         self.assertEqual(self.run["stages"]["validate"]["details"]["applicationTests"]["status"], "not-approved")
         proposal = self.propose()

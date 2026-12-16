@@ -52,7 +52,7 @@ def assignment(run):
     if run.get("kind") != TARGET_KIND or not isinstance(targets, list) or len(targets) != 1:
         raise GateError("A native run requires exactly one immutable execution target.")
     target = targets[0]
-    if (not ENGINE_ID.fullmatch(str(target.get("resourceId", ""))) or
+    if (not isinstance(target, dict) or not ENGINE_ID.fullmatch(str(target.get("resourceId", ""))) or
             not MACHINE_ID.fullmatch(str(target.get("serverResourceId", ""))) or
             target.get("instance") != "MSSQLSERVER" or target.get("server") != run.get("source") or
             not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,14}", str(target.get("server", "")))):

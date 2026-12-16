@@ -155,7 +155,8 @@ class Store:
             current = self._locked_run(db, data["id"])
             saved = dict(data)
             # A worker's older snapshot must not overwrite a later display-name change.
-            for key in ("displayName", "displayNameUpdatedAt", "closeout", "upgradeContinuation"):
+            for key in ("displayName", "displayNameUpdatedAt", "closeout", "upgradeContinuation",
+                        "infrastructureProtection", "recoveryReadiness"):
                 if key in current:
                     saved[key] = current[key]
                 else:
@@ -192,7 +193,8 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             run = self._locked_run(db, run_id)
-            if any(run.get(key) for key in ("stages", "analysis", "baseline", "media", "checkpoint", "recovery")) or (
+            if any(run.get(key) for key in ("stages", "analysis", "baseline", "media", "checkpoint", "recovery",
+                                          "infrastructureProtection", "recoveryReadiness")) or (
                     db.execute("SELECT 1 FROM jobs WHERE run_id=? LIMIT 1", (run_id,)).fetchone()):
                 raise GateError("Only completely unexecuted drafts can be deleted. Archive recorded runs instead.")
             db.execute("DELETE FROM runs WHERE id=?", (run_id,))

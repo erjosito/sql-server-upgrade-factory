@@ -1121,6 +1121,18 @@ function appendRecoveryReadiness(container) {
   const panel = element("section", "", "recovery-readiness inventory-card");
   panel.append(element("h3", "Backup-based recovery readiness"),
     element("p", "Selected-server runs do not create or restore a disposable VM checkpoint. Before upgrading, record evidence for off-host pre-upgrade backups, an original-version restore rehearsal, key recovery and an approved DBA failback plan. References are operator attestations, not automated verification.", "inventory-caption"));
+  const protection = currentRun.infrastructureProtection;
+  const infrastructure = element("details");
+  infrastructure.append(element("summary", "Operator-provided infrastructure protection / supplementary only"),
+    element("p", "Capture, power management and reset are external operator procedures, never controller actions. A snapshot is not SQL backup restoration, off-host protection or post-write failback acceptance. Missing or stale evidence is unknown; inspect freshness before use.", "inventory-caption"));
+  if (protection) {
+    const facts = element("dl", "", "inventory-facts");
+    for (const field of ["actor", "changeReference", "capturedAt", "verifiedAt", "protectedScope",
+      "evidenceReference", "evidenceSha256", "limitations", "recoveryProcedure", "verification"])
+      facts.append(element("dt", field), element("dd", protection[field] || "Unknown"));
+    infrastructure.append(facts);
+  } else infrastructure.append(element("p", "Not recorded. Operators may attach exact-target evidence using the infrastructure-protection API; this does not replace the required SQL recovery readiness below.", "inventory-caption"));
+  panel.append(infrastructure);
   const runId = currentRun.id;
   if (!recoveryReadinessViews.has(runId)) recoveryReadinessViews.set(runId, {values: {}});
   const state = recoveryReadinessViews.get(runId);
@@ -1900,7 +1912,7 @@ function renderRun() {
     const previousPassed = !index || currentRun.stages?.[order[index - 1]]?.status === "passed" ||
       (selectedStage === "validate" && currentRun.upgradeContinuationResolved === true) ||
       (selectedStage === "signoff" && currentRun.componentValidationResolved === true);
-    execution.disabled = !enabled || running || !previousPassed || Boolean(currentRun.closeout) || Boolean(currentRun.recovery) || Boolean(snapshot) || Boolean(currentRun.archived) ||
+    execution.disabled = currentRun.kind !== "target-instance-upgrade-v1" || !enabled || running || !previousPassed || Boolean(currentRun.closeout) || Boolean(currentRun.recovery) || Boolean(snapshot) || Boolean(currentRun.archived) ||
       (stage?.status === "passed" && !(selectedStage === "validate" && currentRun.applicationTestDesign?.requiresValidation)) ||
       (["prepare", "upgrade"].includes(selectedStage) && Boolean(stage));
     if ((selectedStage === "upgrade" && currentRun.componentCoverage?.upgradeAllowed !== true) ||
@@ -1908,7 +1920,7 @@ function renderRun() {
     if (selectedStage === "upgrade" && currentRun.kind === "target-instance-upgrade-v1" &&
         currentRun.recoveryReadiness?.approved !== true) execution.disabled = true;
     if (selectedStage === "signoff" && currentRun.applicationTestDesign?.signoffAllowed === false) execution.disabled = true;
-    execution.textContent = currentRun.closeout ? "Closed rehearsal / native actions disabled" :
+    execution.textContent = currentRun.kind === "instance-upgrade-v1" ? "Historical pilot / create an inventory-selected run" : currentRun.closeout ? "Closed rehearsal / native actions disabled" :
       snapshot ? "Recorded snapshot / execution disabled" : currentRun.archived ? "Archived run / restore before execution" : recovery ? "Historical run / create a new run" :
       stage?.status === "running" ? "Running..." : `Run ${selectedStage === "signoff" ? "sign off" : selectedStage}`;
   }

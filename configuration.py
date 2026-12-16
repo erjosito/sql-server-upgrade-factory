@@ -51,7 +51,6 @@ class Configuration:
         env = os.environ if environment is None else environment
         for name in ("FACTORY_EXECUTION_ENABLED", "FACTORY_LAB_ENABLED", "FACTORY_EXAMPLES_ENABLED"):
             flag(name, env)
-        require_executor = require_executor or flag("FACTORY_LAB_ENABLED", env)
         management_group = env.get("FACTORY_MANAGEMENT_GROUP_ID", "")
         subscription = env.get("AZURE_SUBSCRIPTION_ID", "")
         if bool(management_group) == bool(subscription):
@@ -75,7 +74,8 @@ class Configuration:
             optional_group = name == "FACTORY_ARC_RESOURCE_GROUP" and not require_executor
             if name == "FACTORY_STORAGE_ACCOUNT" and flag("FACTORY_EXECUTION_ENABLED", env) and not value:
                 raise ConfigurationError("FACTORY_STORAGE_ACCOUNT is required for native execution evidence and locks.")
-            if not value and (optional_scope or optional_group or (name != "AZURE_SUBSCRIPTION_ID" and not require_executor)):
+            legacy_optional = name in ("FACTORY_COMPUTE_RESOURCE_GROUP", "FACTORY_OWNER_ID", "FACTORY_LOCATION")
+            if not value and (legacy_optional or optional_scope or optional_group or (name != "AZURE_SUBSCRIPTION_ID" and not require_executor)):
                 values.append("")
                 continue
             if not re.fullmatch(pattern, value) or value.endswith("."):

@@ -11,6 +11,18 @@ from unittest.mock import Mock, patch
 from engine_factory import Azure, Factory, GateError, SOURCE, Store, TARGET_BUILD, UncertainExecution, inline_guest_script, preservation
 
 
+def selected_run(store, target_build=TARGET_BUILD, machine=SOURCE):
+    from engine_factory import ARC_PATH, SUBSCRIPTION
+    root = f"/subscriptions/{SUBSCRIPTION}{ARC_PATH.split('/providers/')[0]}"
+    inventory = {"paginationComplete": True, "scope": {}, "collectedAt": "2026-12-01T00:00:00Z",
+                 "machines": [{"id": root + "/providers/Microsoft.HybridCompute/machines/" + machine, "name": machine}],
+                 "services": [], "instances": [{
+                     "id": root + "/providers/Microsoft.AzureArcData/sqlServerInstances/" + machine,
+                     "machineResourceId": root + "/providers/Microsoft.HybridCompute/machines/" + machine,
+                     "host": machine, "instanceName": "MSSQLSERVER", "serviceType": "Engine"}]}
+    return store.create_targets(inventory, [inventory["instances"][0]["id"]], target_build)[0]
+
+
 class Lab:
     def __init__(self):
         self.major = 15
@@ -32,8 +44,11 @@ class Lab:
             "fixture": [{"orders": 100, "total": 50500}],
             "integrityOk": True, "smokeOk": True, "backups": [{"database": "master", "verifyOnly": True}]}
 
-    def execution_lock(self, run_id):
+    def execution_lock(self, run_id, target=None):
         return nullcontext()
+
+    def target_inventory(self, run):
+        return self.discover()
 
     def owned(self):
         return ({"properties": {"storageProfile": {"osDisk": {"managedDisk": {"id": "/disk/source"}}}}},
@@ -102,7 +117,7 @@ class EngineTests(unittest.TestCase):
         self.store = Store(Path(self.temp.name) / "engine.db")
         self.lab = Lab()
         self.factory = Factory(self.store, self.lab)
-        self.run = self.store.create()
+        self.run = selected_run(self.store)
 
     def tearDown(self):
         self.factory.pool.shutdown()
@@ -116,10 +131,13 @@ class EngineTests(unittest.TestCase):
     def prepared(self):
         for action in ("discover", "assess", "plan"):
             self.do(action)
-        return self.do("prepare", True)
+        run = self.do("prepare", True)
+        self.store.approve_recovery(run["id"], {"approved": True, **{key: "DBA reference" for key in
+            ("backupEvidence", "restoreTestEvidence", "keyRecoveryEvidence", "recoveryPlan")}})
+        return self.store.get(run["id"])
 
     def test_rtm_target_runs_setup_and_required_reboot_without_cu_then_validates(self):
-        self.run = self.store.create("16.0.1000.6")
+        self.run = selected_run(self.store, "16.0.1000.6")
         guest = self.lab.guest
         def setup_reboot(operation, run):
             result = guest(operation, run)
@@ -139,7 +157,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.lab.version, "16.0.1000.6")
 
     def test_rtm_validation_rejects_a_different_build_and_target_cannot_be_changed(self):
-        self.run = self.store.create("16.0.1000.6")
+        self.run = selected_run(self.store, "16.0.1000.6")
         changed = copy.deepcopy(self.run)
         changed["targetBuild"] = TARGET_BUILD
         with self.assertRaisesRegex(GateError, "immutable"):
@@ -203,18 +221,7 @@ class EngineTests(unittest.TestCase):
                          [("DELETE", "/command"), ("GET", "/command"), ("GET", "/command")])
 
     def selected_run(self, machine):
-        from engine_factory import ARC_PATH, SUBSCRIPTION
-        from targets import TARGET_KIND
-        run = self.store.create()
-        machine_id = f"/subscriptions/{SUBSCRIPTION}{ARC_PATH.rsplit('/', 1)[0]}/{machine}"
-        run.update(kind=TARGET_KIND, source=machine, targets=[{
-            "server": machine, "instance": "MSSQLSERVER",
-            "serverResourceId": machine_id,
-            "resourceId": machine_id.split("/providers/")[0] +
-                "/providers/Microsoft.AzureArcData/SqlServerInstances/" + machine}])
-        with self.store.connect() as db:
-            db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(run), run["id"]))
-        return run
+        return selected_run(self.store, machine=machine)
 
     def test_uncertain_different_machine_does_not_block_pilot_or_modify_old_job(self):
         other = self.selected_run("other-source")
@@ -260,12 +267,14 @@ class EngineTests(unittest.TestCase):
             self.do("plan")
         self.assertEqual(self.lab.calls, ["assess"])
 
-    def test_successful_engine_upgrade_preserves_evidence_and_resets_to_original(self):
+    def test_successful_engine_upgrade_preserves_evidence_and_rejects_controller_reset(self):
         for stage in ("discover", "assess", "plan"):
             self.do(stage)
         with self.assertRaises(GateError):
             self.do("prepare")
         self.do("prepare", True)
+        self.store.approve_recovery(self.run["id"], {"approved": True, **{key: "DBA reference" for key in
+            ("backupEvidence", "restoreTestEvidence", "keyRecoveryEvidence", "recoveryPlan")}})
         with self.assertRaises(GateError):
             self.do("upgrade")
         self.do("upgrade", True)
@@ -276,9 +285,9 @@ class EngineTests(unittest.TestCase):
         self.do("signoff", True)
         with self.assertRaises(GateError):
             self.do("recover")
-        result = self.do("recover", True)
-        self.assertEqual(result["recovery"]["status"], "passed")
-        self.assertEqual(self.lab.major, 15)
+        with self.assertRaisesRegex(GateError, "external"):
+            self.do("recover", True)
+        self.assertEqual(self.lab.major, 16)
         self.assertEqual(self.lab.calls.count("upgrade"), 1)
         with self.assertRaises(GateError):
             self.do("upgrade", True)
@@ -313,7 +322,8 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(GateError):
             self.do("upgrade", True)
         self.assertEqual(self.lab.calls.count("upgrade"), 1)
-        self.assertEqual(self.do("recover", True)["recovery"]["status"], "passed")
+        with self.assertRaisesRegex(GateError, "external"):
+            self.do("recover", True)
 
     def test_uncertain_setup_blocks_every_subsequent_job(self):
         self.prepared()
@@ -348,193 +358,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([check["id"] for check in checks if check["status"] == "fail"], ["logins-preserved"])
 
     def test_old_run_kind_cannot_execute(self):
-        self.run["kind"] = "database-copy"
-        self.store.save(self.run)
+        self.run = self.store.create()
         with self.assertRaises(GateError):
             self.do("discover")
         self.assertEqual(self.lab.calls, [])
-
-    def test_checkpoint_rejects_uncaptured_data_disks_before_stopping_sql(self):
-        azure = Azure()
-        vm = {"properties": {"storageProfile": {"dataDisks": [{"name": "data"}]}}}
-        with patch.object(azure, "owned", return_value=(vm, {})), patch.object(azure, "guest") as guest:
-            with self.assertRaises(GateError):
-                azure.checkpoint(self.run, self.store.save)
-        guest.assert_not_called()
-
-    def test_checkpoint_resumes_sql_after_terminal_quiesce_failure(self):
-        azure = Azure()
-        with patch.object(azure, "owned", side_effect=self.lab.owned), \
-                patch.object(azure, "guest", side_effect=[GateError("Evidence upload failed"), {}]) as guest, \
-                patch.object(azure, "compute_action") as compute:
-            with self.assertRaisesRegex(GateError, "Evidence upload failed"):
-                azure.checkpoint(self.run, self.store.save)
-        self.assertEqual([call.args[0] for call in guest.call_args_list], ["quiesce", "resume-services"])
-        compute.assert_not_called()
-        self.assertNotEqual(self.store.get(self.run["id"])["checkpoint"]["state"], "ready")
-
-    def test_checkpoint_does_not_compete_with_uncertain_quiesce(self):
-        azure = Azure()
-        with patch.object(azure, "owned", side_effect=self.lab.owned), \
-                patch.object(azure, "guest", side_effect=UncertainExecution("Unknown guest state")) as guest, \
-                patch.object(azure, "compute_action") as compute:
-            with self.assertRaises(UncertainExecution):
-                azure.checkpoint(self.run, self.store.save)
-        self.assertEqual(guest.call_count, 1)
-        compute.assert_not_called()
-
-    def test_checkpoint_persists_capture_error_before_failing_resume(self):
-        azure = Azure()
-        original = GateError("Poll denied https://management.azure.com/operation?sig=private")
-        resume = UncertainExecution("Start operation still running")
-        observations = []
-
-        def action(name, **kwargs):
-            if name == "start":
-                observations.append(self.store.get(self.run["id"])["checkpoint"]["captureError"])
-                raise resume
-            raise original
-
-        with patch.object(azure, "owned", side_effect=self.lab.owned), \
-                patch.object(azure, "guest", return_value={"sqlStopped": True}), \
-                patch.object(azure, "compute_action", side_effect=action), \
-                patch.object(azure, "arm") as arm:
-            with self.assertRaises(UncertainExecution) as raised:
-                azure.checkpoint(self.run, self.store.save)
-        self.assertIs(raised.exception, resume)
-        checkpoint = self.store.get(self.run["id"])["checkpoint"]
-        self.assertEqual(observations, [checkpoint["captureError"]])
-        self.assertEqual(checkpoint["captureError"]["phase"], "deallocate")
-        self.assertEqual(checkpoint["captureError"]["type"], "GateError")
-        self.assertNotIn("private", checkpoint["captureError"]["message"])
-        self.assertEqual(checkpoint["resumeError"]["phase"], "start")
-        self.assertEqual(checkpoint["resumeError"]["message"], str(resume))
-        arm.assert_not_called()
-
-    def test_checkpoint_keeps_capture_failure_when_resume_succeeds(self):
-        azure = Azure()
-        original = GateError("Snapshot create rejected")
-        with patch.object(azure, "owned", side_effect=self.lab.owned), \
-                patch.object(azure, "guest", return_value={"sqlStopped": True}), \
-                patch.object(azure, "compute_action"), patch.object(azure, "wait_power"), \
-                patch.object(azure, "arm", side_effect=original):
-            with self.assertRaises(GateError) as raised:
-                azure.checkpoint(self.run, self.store.save)
-        self.assertIs(raised.exception, original)
-        checkpoint = self.store.get(self.run["id"])["checkpoint"]
-        self.assertEqual(checkpoint["captureError"]["phase"], "snapshot-create")
-        self.assertEqual(checkpoint["phase"], "resumed")
-        self.assertNotIn("resumeError", checkpoint)
-
-    def test_checkpoint_records_resume_failure_without_invalidating_snapshot(self):
-        azure = Azure()
-        with patch.object(azure, "owned", side_effect=self.lab.owned), \
-                patch.object(azure, "guest", return_value={"sqlStopped": True}), \
-                patch.object(azure, "compute_action"), \
-                patch.object(azure, "wait_power", side_effect=[None, UncertainExecution("Not running")]), \
-                patch.object(azure, "arm"), \
-                patch.object(azure, "disk_wait", return_value={"properties": {"hyperVGeneration": "V2"}}):
-            with self.assertRaises(UncertainExecution):
-                azure.checkpoint(self.run, self.store.save)
-        checkpoint = self.store.get(self.run["id"])["checkpoint"]
-        self.assertEqual(checkpoint["state"], "ready")
-        self.assertNotIn("captureError", checkpoint)
-        self.assertEqual(checkpoint["resumeError"]["phase"], "wait-running")
-
-    def test_compute_waits_for_operation_completion_not_just_running_power_state(self):
-        azure = Azure()
-        azure.credential = Mock()
-        azure.credential.get_token.return_value.token = "unit-test-token"
-        azure.http = Mock()
-        azure.http.request.return_value.status_code = 202
-        azure.http.request.return_value.headers = {"Azure-AsyncOperation": "https://management.azure.com/test-operation"}
-        first, second = Mock(), Mock()
-        first.json.return_value = {"status": "InProgress"}
-        second.json.return_value = {"status": "Succeeded"}
-        transient = requests.Response()
-        transient.status_code = 503
-        transient.raw = Mock()
-        azure.http.get.side_effect = [transient, first, second]
-        with patch("engine_factory.time.sleep"):
-            azure.compute_action("restart")
-        self.assertEqual(azure.http.get.call_count, 3)
-        azure.http.request.return_value.headers = {"Location": "https://management.azure.com/test-operation"}
-        second.content = b""
-        second.status_code = 204
-        azure.http.get.side_effect = [second]
-        azure.compute_action("restart")
-        azure.http.request.return_value.headers = {}
-        with self.assertRaises(UncertainExecution):
-            azure.compute_action("restart")
-
-    def test_recovery_rejects_a_changed_os_disk_before_any_resource_write(self):
-        azure = Azure()
-        vm = {"properties": {"storageProfile": {"osDisk": {"managedDisk": {"id": "/disk/different"}}}}}
-        self.run["checkpoint"] = {"state": "ready", "originalDisk": "/disk/original"}
-        with patch.object(azure, "owned", return_value=(vm, {})), patch.object(azure, "arm") as arm:
-            with self.assertRaises(GateError):
-                azure.recover(self.run)
-        arm.assert_not_called()
-
-    def test_recovery_preserves_the_immutable_os_disk_creation_option(self):
-        azure = Azure()
-        vm, machine = self.lab.owned()
-        vm["properties"]["storageProfile"]["osDisk"]["createOption"] = "FromImage"
-        self.run["checkpoint"] = {"state": "ready", "originalDisk": "/disk/source",
-                                  "snapshot": "/snapshot/owned", "hyperVGeneration": "V1"}
-        snapshot = {"id": "/snapshot/owned",
-                    "tags": {"factoryOwner": "test-owner", "runId": self.run["id"]}}
-        with patch("engine_factory.OWNER", "test-owner"), \
-                patch.object(azure, "owned", return_value=(vm, machine)), \
-                patch.object(azure, "arm", side_effect=[{"value": []}, snapshot, {}]), \
-                patch.object(azure, "disk_wait", return_value={"id": "/disk/restored"}), \
-                patch.object(azure, "compute_action") as compute, \
-                patch.object(azure, "wait_power"), \
-                patch.object(azure, "guest", return_value={"major": 15}):
-            result = azure.recover(self.run)
-        update = next(call.args[1] for call in compute.call_args_list if call.args[0] == "update")
-        disk = update["properties"]["storageProfile"]["osDisk"]
-        self.assertNotIn("createOption", disk)
-        self.assertEqual(disk["managedDisk"]["id"], "/disk/restored")
-        self.assertEqual(result["restoredDisk"], "/disk/restored")
-
-    def test_compute_poll_timeout_identifies_action_and_last_operation_status(self):
-        azure = Azure()
-        azure.credential = Mock()
-        azure.credential.get_token.return_value.token = "unit-test-token"
-        azure.http = Mock()
-        azure.http.request.return_value.status_code = 202
-        azure.http.request.return_value.headers = {
-            "Azure-AsyncOperation": "https://management.azure.com/test-operation?sig=private"}
-        azure.http.get.return_value.json.return_value = {"status": "InProgress"}
-        with patch("engine_factory.time.sleep"), patch("engine_factory.time.monotonic", side_effect=[0, 0, 2700]):
-            with self.assertRaises(UncertainExecution) as raised:
-                azure.compute_action("start")
-        self.assertIn("Compute start polling expired", str(raised.exception))
-        self.assertIn("InProgress", str(raised.exception))
-        self.assertIn("https://management.azure.com/test-operation;", str(raised.exception))
-        self.assertNotIn("private", str(raised.exception))
-        self.assertEqual(azure.http.get.call_count, 1)
-
-    def test_compute_waits_beyond_ten_minutes_and_records_accepted_operation(self):
-        azure = Azure()
-        azure.credential = Mock()
-        azure.credential.get_token.return_value.token = "unit-test-token"
-        azure.http = Mock()
-        azure.http.request.return_value.status_code = 202
-        azure.http.request.return_value.headers = {
-            "Azure-AsyncOperation": "https://management.azure.com/test-operation?sig=private"}
-        first, second = Mock(), Mock()
-        first.json.return_value = {"status": "InProgress"}
-        second.json.return_value = {"status": "Succeeded"}
-        azure.http.get.side_effect = [first, second]
-        records = []
-        with patch("engine_factory.time.sleep"), patch("engine_factory.time.monotonic", side_effect=[0, 0, 1500]):
-            azure.compute_action("start", record=records.append)
-        self.assertEqual(azure.http.get.call_count, 2)
-        self.assertEqual(records[0]["httpStatus"], 202)
-        self.assertEqual(records[-1]["status"], "Succeeded")
-        self.assertTrue(all(item["operation"] == "https://management.azure.com/test-operation" for item in records))
 
     def test_guest_reboot_requires_changed_boot_and_running_sql_services(self):
         azure = Azure()
@@ -634,7 +461,13 @@ class EngineTests(unittest.TestCase):
 class PostmortemTests(unittest.TestCase):
     def setUp(self):
         self.azure = Azure()
-        self.run = {"id": "a" * 32, "kind": "instance-upgrade-v1", "source": SOURCE, "targetBuild": TARGET_BUILD}
+        from engine_factory import ARC_PATH, SUBSCRIPTION
+        self.target = {"server": SOURCE, "instance": "MSSQLSERVER",
+                       "serverResourceId": f"/subscriptions/{SUBSCRIPTION}{ARC_PATH}",
+                       "resourceId": f"/subscriptions/{SUBSCRIPTION}/resourceGroups/example-arc/providers/Microsoft.AzureArcData/sqlServerInstances/{SOURCE}"}
+        self.run = {"id": "a" * 32, "kind": "target-instance-upgrade-v1", "source": SOURCE,
+                    "targets": [self.target], "targetBuild": TARGET_BUILD}
+        self.azure.execution_target = Mock(return_value=(self.target, {"location": "westeurope"}))
 
     def test_terminal_success_collects_without_changing_original_result(self):
         for operation in ("upgrade", "service", "validate"):
@@ -711,8 +544,7 @@ class PostmortemTests(unittest.TestCase):
             {},
         ]
         for response in responses:
-            with self.subTest(response=response), patch.object(self.azure, "owned"), \
-                    patch.object(self.azure, "arm", return_value=response) as arm, \
+            with self.subTest(response=response), patch.object(self.azure, "arm", return_value=response) as arm, \
                     patch.object(self.azure, "_guest") as native:
                 with self.assertRaises(GateError):
                     self.azure.collect_postmortem(self.run)
@@ -720,15 +552,15 @@ class PostmortemTests(unittest.TestCase):
                 self.assertEqual([c.args[0] for c in arm.call_args_list], ["GET"])
 
     def test_wrong_source_is_rejected_before_resource_access(self):
-        self.run["source"] = "shared-server"
-        with patch.object(self.azure, "owned") as owned:
+        self.run["kind"] = "instance-upgrade-v1"
+        with patch.object(self.azure, "arm") as arm:
             with self.assertRaises(GateError):
                 self.azure.collect_postmortem(self.run)
-        owned.assert_not_called()
+        arm.assert_not_called()
 
     def test_fixed_collector_archives_verified_immutable_diagnostics_without_lease(self):
         import requests
-        payload = json.dumps({"scope": "Read-only", "runId": self.run["id"], "host": SOURCE,
+        payload = json.dumps({"scope": "Read-only", "runId": self.run["id"], "host": SOURCE, "target": self.target,
                               "summary": {"status": "captured"}}).encode()
         digest = hashlib.sha256(payload).hexdigest()
         storage = Mock()
@@ -737,13 +569,13 @@ class PostmortemTests(unittest.TestCase):
         missing = requests.Response()
         missing.status_code = 404
         responses = [
-            {"value": []}, {},
+            {"value": []}, {"value": []}, {},
             {"properties": {"instanceView": {"executionState": "Succeeded", "exitCode": 0,
              "output": 'FACTORY_JSON:{"artifactSha256":"' + digest + '"}'}}}, {},
             requests.HTTPError(response=missing),
         ]
         with patch.dict("os.environ", {"FACTORY_STORAGE_ACCOUNT": "exampleevidence"}), \
-                patch.object(self.azure, "owned"), patch.object(self.azure, "arm", side_effect=responses) as arm, \
+                patch.object(self.azure, "arm", side_effect=responses) as arm, \
                 patch.object(self.azure, "execution_lock") as lease, \
                 patch("engine_factory.BlobServiceClient", return_value=storage), \
                 patch("engine_factory.generate_blob_sas", return_value="private-sas"), \

@@ -245,8 +245,7 @@ def create_app(store=None, azure=None):
     @app.get("/api/runs/<run_id>/plan-options")
     def plan_options(run_id):
         recorded = store.get(run_id)
-        native_eligible = recorded.get("kind") == TARGET_KIND or (
-            recorded.get("kind") == KIND and recorded.get("source") == SOURCE)
+        native_eligible = recorded.get("kind") == TARGET_KIND
         assessment = recorded.get("stages", {}).get("assess", {})
         custom = assessment.get("status", "missing") if assessment.get("checks") else "missing"
         eligibility = {"customAssessment": custom, "nativeSetupRules": "unknown",
@@ -256,7 +255,7 @@ def create_app(store=None, azure=None):
         candidates = [{**profile, "executionAvailable": native_eligible,
             "eligibility": (eligibility if recorded.get("targetBuild") == profile["targetBuild"] else
                             {**eligibility, "customAssessment": "missing", "targetSpecificAssessment": "required"}),
-            "requirements": ["Execution supports an assigned standalone SQL 2019 Developer default instance, or the configured lab pilot.",
+            "requirements": ["Execution requires an inventory-assigned standalone SQL 2019 Developer default instance; legacy pilots are historical.",
                              "Custom Assess results apply only to the recorded configured target.",
                              "Native Setup rules and complete upgrade assessment remain unverified.",
                              "Recovery, prerequisites, explicit approval and all execution gates still apply."],
@@ -364,6 +363,10 @@ def create_app(store=None, azure=None):
     @app.post("/api/runs/<run_id>/recovery-readiness")
     def recovery_readiness(run_id):
         return jsonify(store.approve_recovery(run_id, request.get_json()))
+
+    @app.post("/api/runs/<run_id>/infrastructure-protection")
+    def infrastructure_protection(run_id):
+        return jsonify(store.record_protection(run_id, request.get_json()))
 
     @app.post("/api/runs/<run_id>/upgrade-continuation")
     def continue_upgrade(run_id):

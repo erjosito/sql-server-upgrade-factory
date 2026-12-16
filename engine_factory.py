@@ -17,8 +17,8 @@ import requests
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
 from azure.storage.blob import BlobLeaseClient, BlobServiceClient, BlobSasPermissions, generate_blob_sas
 
-from factory import Azure as BaseAzure, Store as BaseStore, GateError, SOURCE, SUBSCRIPTION, GROUP, UTC, now, check, azure_read
-from configuration import Configuration, OWNER, RG, LOCATION, flag, render_guest
+from factory import Azure as BaseAzure, Store as BaseStore, GateError, SOURCE, SUBSCRIPTION, GROUP, UTC, now, check
+from configuration import render_guest
 from planning import PLANNING_KIND
 from query_comparison import post_upgrade_start
 from component_coverage import ComponentCoverage, component_context, coverage_view, validation_resolved
@@ -29,8 +29,6 @@ from execution_audit import ExecutionAudit, report, retain_control, upgrade_reso
 STAGES = ("discover", "assess", "plan", "prepare", "upgrade", "validate", "signoff")
 KIND = "instance-upgrade-v1"
 TARGET_BUILD = DEFAULT_TARGET_BUILD
-COMPUTE = f"/resourceGroups/{RG}/providers/Microsoft.Compute"
-VM_PATH = COMPUTE + f"/virtualMachines/{SOURCE}"
 ARC_PATH = f"/resourceGroups/{GROUP}/providers/Microsoft.HybridCompute/machines/{SOURCE}"
 
 
@@ -115,6 +113,38 @@ class Store(BaseStore):
             run["recoveryReadiness"] = {**{field: body[field].strip() for field in fields},
                                        "approved": True, "recordedAt": now(),
                                        "baselineSha256": baseline_digest(run)}
+            db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(run), run_id))
+        return run
+
+    def record_protection(self, run_id, body):
+        fields = ("actor", "changeReference", "capturedAt", "verifiedAt", "protectedScope",
+                  "evidenceReference", "evidenceSha256", "limitations", "recoveryProcedure")
+        if (not isinstance(body, dict) or set(body) != {*fields, "approved", "target"} or
+                body["approved"] is not True or
+                any(not isinstance(body[field], str) or not 1 <= len(body[field].strip()) <= 2000 for field in fields) or
+                not re.fullmatch(r"[a-f0-9]{64}", body["evidenceSha256"])):
+            raise GateError("Protection evidence requires exact target, explicit approval, actor, change, times, scope, reference/SHA256, limitations and recovery procedure.")
+        try:
+            captured, verified = (datetime.fromisoformat(body[field].replace("Z", "+00:00"))
+                                  for field in ("capturedAt", "verifiedAt"))
+            if not captured.tzinfo or not verified.tzinfo or captured > verified or verified > datetime.now(UTC):
+                raise ValueError
+        except ValueError as error:
+            raise GateError("Protection times must be timezone-aware, ordered and not in the future.") from error
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = self._locked_run(db, run_id)
+            target = assignment(run)
+            if body["target"] != target:
+                raise GateError("Protection evidence must bind the exact immutable Engine and Arc target.")
+            if (run.get("archived") or run.get("closeout") or "previewSnapshot" in run or
+                    run.get("infrastructureProtection") or run["stages"].get("upgrade") or
+                    db.execute("SELECT 1 FROM jobs WHERE status IN ('running','uncertain')").fetchone()):
+                raise GateError("Protection evidence is immutable and requires no active/uncertain work or started Upgrade.")
+            run["infrastructureProtection"] = {
+                **{field: body[field].strip() for field in fields}, "target": target,
+                "recordedAt": now(), "approved": True,
+                "verification": "Operator-provided attestation; references and infrastructure restoration are not independently verified. Not SQL backup restore or post-write failback acceptance."}
             db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(run), run_id))
         return run
 
@@ -244,17 +274,6 @@ class Azure(BaseAzure):
                 except Exception as error:
                     raise UncertainExecution("Execution finished but the exact lease release was not confirmed; inspect before continuing.") from error
 
-    def owned(self):
-        Configuration.load(require_executor=True)
-        if not flag("FACTORY_LAB_ENABLED"):
-            raise GateError("Guest and Compute operations require explicit disposable-lab opt-in.")
-        vm = self.arm("GET", VM_PATH + "?api-version=2024-11-01")
-        machine = self.arm("GET", ARC_PATH + "?api-version=2024-07-10")
-        for resource in (vm, machine):
-            if resource["name"] != SOURCE or resource.get("tags", {}).get("factoryOwner") != OWNER:
-                raise GateError("The target is not the dedicated prototype-owned lab.")
-        return vm, machine
-
     def guest(self, operation, run):
         if operation == "postmortem":
             self._postmortem_guard(run)
@@ -293,10 +312,7 @@ class Azure(BaseAzure):
             target, _ = self.execution_target(run)
             path = "https://management.azure.com" + target["serverResourceId"]
         else:
-            path = ARC_PATH
-            if run.get("source") != SOURCE or run.get("kind") != KIND or not re.fullmatch(r"[a-f0-9]{32}", run.get("id", "")):
-                raise GateError("Postmortem collection requires a native execution run.")
-            self.owned()
+            raise GateError("Legacy pilot runs are historical. Create a fresh inventory-selected run.")
         commands = self.arm("GET", path + "/runCommands?api-version=2024-11-10-preview")
         if not isinstance(commands.get("value"), list) or commands.get("nextLink") or any(
                 item.get("properties", {}).get("instanceView", {}).get("executionState") not in
@@ -308,25 +324,21 @@ class Azure(BaseAzure):
         return self.guest("postmortem", run)
 
     def _guest(self, operation, run, execution):
-        operations = {"assess", "baseline", "media", "quiesce", "resume-services", "upgrade", "service",
+        operations = {"assess", "baseline", "media", "resume-services", "upgrade", "service",
                       "validate", "request-reboot", "boot-state", "caller-snapshot", "postmortem"}
         if operation not in operations or not re.fullmatch(r"[a-f0-9]{32}", run["id"]):
             raise GateError("Invalid fixed guest operation.")
-        target = None
-        location, arc_path = LOCATION, ARC_PATH
         if run.get("kind") == TARGET_KIND:
             target, machine = self.execution_target(run)
             location = machine["location"]
             arc_path = "https://management.azure.com" + target["serverResourceId"]
-            if operation == "quiesce":
-                raise GateError("Selected machines do not support disposable-lab checkpoints.")
             commands = self.arm("GET", arc_path + "/runCommands?api-version=2024-11-10-preview")
             if (not isinstance(commands.get("value"), list) or commands.get("nextLink") or any(
                     item.get("properties", {}).get("instanceView", {}).get("executionState") not in
                     ("Succeeded", "Failed", "TimedOut", "Canceled") for item in commands["value"])):
                 raise GateError("Another selected-machine command is active or unknown; inspect before execution.")
         else:
-            self.owned()
+            raise GateError("Legacy pilot runs are historical. Create a fresh inventory-selected run.")
         host = target["serverResourceId"] if target else SOURCE
         account = os.environ.get("FACTORY_STORAGE_ACCOUNT")
         if not account:
@@ -449,12 +461,8 @@ class Azure(BaseAzure):
         lease.release()
 
     def verify_continuation(self, run, installers, events):
-        if run.get("kind") == KIND:
-            vm, _ = self.owned()
-            expected = run.get("checkpoint", {}).get("originalDisk")
-            actual = vm["properties"]["storageProfile"]["osDisk"]["managedDisk"]["id"]
-            if not expected or actual.casefold() != expected.casefold():
-                raise GateError("The pilot OS disk changed since preparation; this guest cannot continue the original Upgrade.")
+        if run.get("kind") != TARGET_KIND:
+            raise GateError("Legacy pilot continuation is disabled; preserve evidence and create a fresh selected run.")
         path = self._postmortem_guard(run)
         commands = self.arm("GET", path + "/runCommands?api-version=2024-11-10-preview")
         if not isinstance(commands.get("value"), list) or commands.get("nextLink"):
@@ -512,180 +520,6 @@ class Azure(BaseAzure):
                 "installerProofs": {operation: {"command": proof["command"], "sha256": proof["sha256"],
                                                "artifact": proof["artifact"]} for operation, proof in installers.items()},
                 "scope": "Verification only. Native Setup, servicing, restart and service-start were not replayed."}
-
-    def power_state(self):
-        result = self.arm("GET", VM_PATH + "/instanceView?api-version=2024-11-01")
-        states = [item["code"].split("/", 1)[1] for item in result["statuses"]
-                  if item["code"].startswith("PowerState/")]
-        if len(states) != 1:
-            raise GateError("VM power state is unavailable.")
-        return states[0]
-
-    def compute_action(self, action, body=None, record=None):
-        path = VM_PATH + ("" if action == "update" else "/" + action) + "?api-version=2024-11-01"
-        token = self.credential.get_token("https://management.azure.com/.default").token
-        report("compute-dispatching", action, resource=VM_PATH)
-        response = self.http.request("PATCH" if action == "update" else "POST",
-            f"https://management.azure.com/subscriptions/{SUBSCRIPTION}" + path,
-            json=body, headers={"Authorization": "Bearer " + token}, timeout=90)
-        response.raise_for_status()
-        status_endpoint = response.headers.get("Azure-AsyncOperation")
-        operation = status_endpoint or response.headers.get("Location")
-        if record:
-            record({"action": action, "acceptedAt": now(), "httpStatus": response.status_code,
-                    "operation": operation.split("?", 1)[0] if operation else None})
-        report("compute-accepted", action, httpStatus=response.status_code,
-               operationIdentity=operation.split("?", 1)[0] if operation else None)
-        if response.status_code == 202 and not operation:
-            raise UncertainExecution("Compute accepted the action without a verifiable operation status.")
-        if operation:
-            if not operation.startswith("https://management.azure.com/"):
-                raise UncertainExecution("Compute returned an unexpected operation endpoint.")
-            deadline = time.monotonic() + 2700
-            status = None
-            while time.monotonic() < deadline:
-                token = self.credential.get_token("https://management.azure.com/.default").token
-                polled = azure_read(
-                    lambda: self.http.get(operation, headers={"Authorization": "Bearer " + token}, timeout=90))
-                polled.raise_for_status()
-                result = polled.json() if polled.content else {}
-                status = result.get("status")
-                if status == "Succeeded" or (not status_endpoint and polled.status_code in (200, 204)
-                                             and status not in ("InProgress", "Running", "Failed", "Canceled")):
-                    if record:
-                        record({"action": action, "operation": operation.split("?", 1)[0],
-                                "status": "Succeeded", "finishedAt": now()})
-                    report("compute-finished", action, operationIdentity=operation.split("?", 1)[0])
-                    return
-                if status in ("Failed", "Canceled"):
-                    raise GateError("Compute action failed: " + json.dumps(result.get("error", {})))
-                time.sleep(5)
-            raise UncertainExecution(
-                f"Compute {action} polling expired; last status={status!r}. "
-                f"Inspect {operation.split('?', 1)[0]}; do not retry.")
-        report("compute-finished", action, httpStatus=response.status_code)
-
-    def wait_power(self, expected):
-        for _ in range(60):
-            if self.power_state() == expected:
-                return
-            time.sleep(5)
-        raise UncertainExecution(f"VM did not reach {expected}. Inspect it before another operation.")
-
-    def disk_wait(self, resource):
-        for _ in range(90):
-            result = self.arm("GET", resource + "?api-version=2024-03-02")
-            state = result["properties"].get("provisioningState")
-            if state == "Succeeded":
-                return result
-            if state == "Failed":
-                raise GateError("Disk/checkpoint provisioning failed.")
-            time.sleep(5)
-        raise UncertainExecution("Disk/checkpoint provisioning remains uncertain.")
-
-    def checkpoint(self, run, persist):
-        if run.get("kind") == TARGET_KIND:
-            raise GateError("Selected targets use manual backup recovery, not disposable VM checkpoints.")
-        vm, _ = self.owned()
-        profile = vm["properties"]["storageProfile"]
-        if profile.get("dataDisks"):
-            raise GateError("This lab reset supports an OS-disk-only instance. Data disks require a complete recovery plan.")
-        snapshot = COMPUTE + "/snapshots/factory-" + run["id"][:20]
-        run["checkpoint"] = {"state": "preparing", "snapshot": snapshot,
-                             "originalDisk": profile["osDisk"]["managedDisk"]["id"]}
-        persist(run)
-        try:
-            stopped = self.guest("quiesce", run)
-            if not stopped["sqlStopped"]:
-                raise GateError("SQL must stop cleanly before checkpointing.")
-        except UncertainExecution:
-            raise
-        except GateError:
-            self.guest("resume-services", run)
-            raise
-
-        def phase(name):
-            run["checkpoint"]["phase"] = name
-            persist(run)
-
-        def failure(key, error):
-            message = re.sub(r"(https?://[^\s?]+)\?[^\s]+", r"\1?[redacted]", str(error))
-            run["checkpoint"][key] = {
-                "phase": run["checkpoint"]["phase"], "type": type(error).__name__,
-                "message": message[:2000], "recordedAt": now()}
-            persist(run)
-
-        def operation(evidence):
-            recorded = run["checkpoint"].setdefault("computeOperations", {}).setdefault(evidence["action"], {})
-            recorded.update(evidence)
-            persist(run)
-
-        try:
-            phase("deallocate")
-            self.compute_action("deallocate", record=operation)
-            phase("wait-deallocated")
-            self.wait_power("deallocated")
-            phase("snapshot-create")
-            self.arm("PUT", snapshot + "?api-version=2024-03-02", {
-                "location": LOCATION, "tags": {"factoryOwner": OWNER, "runId": run["id"]},
-                "sku": {"name": "Standard_LRS"}, "properties": {"incremental": True,
-                    "creationData": {"createOption": "Copy", "sourceResourceId": run["checkpoint"]["originalDisk"]}}})
-            phase("snapshot-wait")
-            saved = self.disk_wait(snapshot)
-            run["checkpoint"].update(state="ready", hyperVGeneration=saved["properties"]["hyperVGeneration"],
-                                      capturedAt=now(), consistency="SQL stopped; VM deallocated; all persistent state on OS disk")
-            persist(run)
-        except Exception as error:
-            failure("captureError", error)
-            raise
-        finally:
-            try:
-                phase("start")
-                self.compute_action("start", record=operation)
-                phase("wait-running")
-                self.wait_power("running")
-                phase("resume-services")
-                self.guest("resume-services", run)
-                phase("resumed")
-            except Exception as error:
-                failure("resumeError", error)
-                raise
-        return run["checkpoint"]
-
-    def recover(self, run):
-        if run.get("kind") == TARGET_KIND:
-            raise GateError("Selected targets require the approved manual DBA restore runbook; automatic lab reset is unavailable.")
-        vm, _ = self.owned()
-        checkpoint = run.get("checkpoint", {})
-        if checkpoint.get("state") != "ready":
-            raise GateError("A completed lab checkpoint is required.")
-        if vm["properties"]["storageProfile"]["osDisk"]["managedDisk"]["id"] != checkpoint["originalDisk"]:
-            raise GateError("The current OS disk differs from this run's source disk. Recovery is blocked.")
-        commands = self.arm("GET", ARC_PATH + "/runCommands?api-version=2024-11-10-preview")
-        if commands.get("nextLink") or any(c["name"].startswith("factory-engine-") for c in commands["value"]):
-            raise GateError("Remove verified-terminal engine commands before restoring an older agent disk.")
-        snapshot = self.arm("GET", checkpoint["snapshot"] + "?api-version=2024-03-02")
-        if snapshot.get("tags", {}).get("factoryOwner") != OWNER or snapshot["tags"].get("runId") != run["id"]:
-            raise GateError("Checkpoint ownership does not match this run.")
-        name = "factory-reset-" + run["id"][:20]
-        disk = COMPUTE + "/disks/" + name
-        self.arm("PUT", disk + "?api-version=2024-03-02", {
-            "location": LOCATION, "tags": {"factoryOwner": OWNER, "runId": run["id"]},
-            "sku": {"name": "StandardSSD_LRS"}, "properties": {"osType": "Windows",
-                "hyperVGeneration": checkpoint["hyperVGeneration"],
-                "creationData": {"createOption": "Copy", "sourceResourceId": snapshot["id"]}}})
-        restored = self.disk_wait(disk)
-        self.compute_action("deallocate")
-        self.wait_power("deallocated")
-        self.compute_action("update", {"properties": {"storageProfile": {"osDisk": {
-            "name": name, "osType": "Windows", "deleteOption": "Detach",
-            "managedDisk": {"id": restored["id"]}}}}})
-        self.compute_action("start")
-        self.wait_power("running")
-        self.guest("resume-services", run)
-        result = self.guest("validate", run)
-        result["restoredDisk"] = restored["id"]
-        return result
 
     def reboot(self, run, persist, label):
         evidence = {"state": "requesting", "startedAt": now()}
@@ -792,18 +626,13 @@ class Factory:
             selected = run.get("kind") == TARGET_KIND
             if selected:
                 assignment(run)
-            if not selected and (run.get("kind") != KIND or run["source"] != SOURCE):
-                raise GateError("This record is not an approved instance-upgrade run.")
+            if not selected and action != "explain":
+                raise GateError("Legacy pilot runs are historical; create a fresh inventory-selected run. Infrastructure reset is external.")
             if action == "explain":
                 if stage not in STAGES or not run["stages"].get(stage, {}).get("checks"):
                     raise GateError("Select an executed stage with observed checks.")
             elif action == "recover":
-                if selected:
-                    raise GateError("Selected targets require manual DBA recovery; lab reset is unavailable.")
-                if not approved or run.get("checkpoint", {}).get("state") != "ready":
-                    raise GateError("Lab reset requires explicit approval and a completed checkpoint.")
-                if run.get("recovery"):
-                    raise GateError("Do not repeat a recovery operation. Inspect its recorded result.")
+                raise GateError("Recovery requires the manual DBA runbook. Infrastructure reset is external.")
             else:
                 if action not in STAGES:
                     raise GateError("Unknown stage.")
@@ -862,8 +691,8 @@ class Factory:
 
     def _work(self, run_id, action, job, approved, stage):
         run = self.store.get(run_id)
-        target = run["analysis"] if action == "explain" else run if action == "recover" else run["stages"]
-        key = stage if action == "explain" else "recovery" if action == "recover" else action
+        target = run["analysis"] if action == "explain" else run["stages"]
+        key = stage if action == "explain" else action
         target[key] = {"status": "running", "started": now(), "operatorApproved": approved}
         self.store.save(run)
         try:
@@ -875,12 +704,7 @@ class Factory:
                     target[key].update(status="completed", **self.azure.explain(
                         {**run, "componentCoverage": self.components.for_run(run)}, stage))
                 else:
-                    if action == "recover":
-                        details = self.azure.recover(run)
-                        checks = [check("source-engine-restored", details["major"] == 15, details["version"], "SQL Server 2019")]
-                        checks += preservation(run["baseline"], details)
-                    else:
-                        checks, details = self.execute_stage(action, run)
+                    checks, details = self.execute_stage(action, run)
                     target[key].update(status="passed" if all(c["status"] == "pass" for c in checks) else "blocked",
                                        checks=checks, details=details, finished=now())
                 report("stage-finished", action, outcome=target[key]["status"])
@@ -896,6 +720,8 @@ class Factory:
             self.monitoring.after_stage(run_id, action)
 
     def execute_stage(self, stage, run):
+        if run.get("kind") != TARGET_KIND:
+            raise GateError("Legacy pilot execution is disabled. Create a fresh inventory-selected run.")
         if stage == "discover":
             inventory = self.azure.target_inventory(run) if run.get("kind") == TARGET_KIND else self.azure.discover()
             from arc_features import ArcFeatures
@@ -923,8 +749,6 @@ class Factory:
                       {"clustered": result["clustered"], "hadr": result["hadr"]}, "Standalone pilot"),
                 check("free-space", result["freeGB"] >= 15, result["freeGB"], "At least 15 GB"),
                 check("pending-restart", not result["pendingReboot"], result["pendingReboot"], False),
-                *([] if run.get("kind") == TARGET_KIND else [
-                    check("checkpoint-disk-coverage", result["filesOnOsDisk"], result["filesOnOsDisk"], "All persistent SQL files on the captured OS disk")]),
                 check("supported-external-dependencies", not unsupported, unsupported,
                       "No TYPE=HADOOP external sources requiring SQL 2022 remediation"),
                 check("tde-certificate-recoverability", not unverified_keys, unverified_keys,
@@ -959,9 +783,7 @@ class Factory:
                                                         "Compatible original-version instance and sufficient restore capacity",
                                                         "Approved recovery time, recovery point and post-upgrade data-loss/reconciliation acceptance"],
                                  "retention": "Retain pre-upgrade backups, required keys, instance exports and execution evidence under the DBA retention policy"},
-                "labCheckpoint": ("Unavailable for selected targets; no Compute or disk reset is performed."
-                                  if run.get("kind") == TARGET_KIND else
-                                  "The disposable Azure pilot additionally enforces an OS-disk checkpoint as a lab-only safeguard, not backup-restore acceptance."),
+                "infrastructureProtection": "Operator-provided supplementary evidence only; infrastructure capture/reset is external and never proves SQL restoration.",
                 "componentPlan": component_context(self.components.for_run(run)),
                 "componentWork": [{"componentId": item["id"], "detection": item["detection"], "plan": item["plan"],
                                   "recovery": item["recovery"], "validation": item["validation"]}
@@ -974,7 +796,6 @@ class Factory:
             self.store.save(run)
             run["media"] = self.azure.guest("media", run)
             self.store.save(run)
-            checkpoint = None if run.get("kind") == TARGET_KIND else self.azure.checkpoint(run, self.store.save)
             return [check("baseline-integrity", run["baseline"]["integrityOk"], True, True),
                     check("backups-verified", bool(run["baseline"]["backups"]) and all(b["verifyOnly"] for b in run["baseline"]["backups"]),
                           len(run["baseline"]["backups"]), "COPY_ONLY backups with checksum and VERIFYONLY"),
@@ -984,17 +805,15 @@ class Factory:
                           run["media"].get("servicingRequired") is target_profile(run["targetBuild"])["requiresPatch"],
                           {"targetBuild": run["media"].get("targetBuild"),
                            "servicingRequired": run["media"].get("servicingRequired")},
-                          target_profile(run["targetBuild"])),
-                    *([] if checkpoint is None else [
-                        check("cold-checkpoint", checkpoint["state"] == "ready", checkpoint, "Completed cold checkpoint")])], {
-                        "baseline": run["baseline"], "media": run["media"], "checkpoint": checkpoint,
+                          target_profile(run["targetBuild"]))], {
+                        "baseline": run["baseline"], "media": run["media"],
                         "componentRecovery": component_context(self.components.for_run(run)),
                         "recoveryValidation": "COPY_ONLY/CHECKSUM and VERIFYONLY do not prove a successful restore. "
                                               "A DBA-operated restore of pre-upgrade backups to an original-major-compatible "
                                               "instance remains unimplemented and untested by this factory. Off-host copies, "
                                               "keys, restore capacity and RPO/data-loss acceptance must be verified separately. "
-                                              "Post-upgrade SQL 2022 backups cannot restore SQL 2019. The disposable pilot "
-                                              "checkpoint is only a lab constraint, not production backup-recovery coverage."}
+                                              "Post-upgrade SQL 2022 backups cannot restore SQL 2019. External infrastructure "
+                                              "protection is supplementary, not production backup-recovery coverage."}
         if stage == "upgrade":
             component_view = self.components.for_run(run)
             if not component_view["upgradeAllowed"]:
@@ -1012,10 +831,6 @@ class Factory:
                         fresh.get("componentInventory", {}).get("sections") !=
                         previous.get("componentInventory", {}).get("sections")):
                     raise GateError("Live readiness or component evidence changed since Assess; do not execute Setup.")
-            else:
-                vm, _ = self.azure.owned()
-                if vm["properties"]["storageProfile"]["osDisk"]["managedDisk"]["id"] != run["checkpoint"]["originalDisk"]:
-                    raise GateError("The OS disk changed since preparation.")
             setup = self.azure.guest("upgrade", run)
             run["stages"][stage]["engineSetup"] = setup
             self.store.save(run)
@@ -1074,6 +889,6 @@ class Factory:
                 "approvedExampleTests": run.get("stages", {}).get("validate", {}).get("details", {}).get(
                     "applicationTests", {"status": "not-approved"}),
                 "application": "Separate owner acceptance required", "performance": "Separate representative workload acceptance required",
-                "recoveryCheckpoint": (None if run.get("kind") == TARGET_KIND else run["checkpoint"]["snapshot"]),
+                "infrastructureProtection": run.get("infrastructureProtection"),
                 "manualRecovery": run.get("recoveryReadiness")}
         raise GateError("Unsupported stage.")

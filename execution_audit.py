@@ -136,7 +136,9 @@ class ExecutionAudit:
                 "SELECT data FROM execution_interventions WHERE run_id=? ORDER BY rowid", (run_id,))]
 
     def continuation_source(self, run):
-        if (run.get("kind") not in ("instance-upgrade-v1", "target-instance-upgrade-v1") or
+        if run.get("kind") == "instance-upgrade-v1":
+            raise GateError("Legacy pilot continuation is disabled; create a fresh inventory-selected run.")
+        if (run.get("kind") != "target-instance-upgrade-v1" or
                 run.get("archived") or run.get("recovery") or run.get("closeout") or
                 run.get("previewSnapshot") or upgrade_resolved(run)):
             raise GateError("Historical, closed, imported or already continued runs cannot continue.")

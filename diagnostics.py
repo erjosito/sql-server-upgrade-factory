@@ -85,9 +85,10 @@ class Diagnostics:
         self.store, self.azure = store, azure
 
     def _capture_reason(self, run, db):
-        if (run.get("kind") != KIND or run.get("source") != SOURCE
-                or run.get("targets") != [{"server": SOURCE, "instance": "MSSQLSERVER"}]):
-            return "Post-mortem collection is restricted to the fixed, ownership-checked pilot."
+        from targets import TARGET_KIND, assignment
+        if run.get("kind") != TARGET_KIND:
+            return "Legacy pilot diagnostics are historical only; create a fresh inventory-selected run."
+        assignment(run)
         if run.get("archived") or run.get("closeout") or "previewSnapshot" in run or run.get("readOnly") or run.get("recovery"):
             return "Archived, imported or reset records can only display previously retained diagnostics."
         if run.get("stages", {}).get("upgrade", {}).get("status") not in ("passed", "failed", "uncertain"):
@@ -153,7 +154,7 @@ class Diagnostics:
         error_message, job_status, http_status = None, "completed", 200
         try:
             collected = self.azure.collect_postmortem(run)
-            if (not isinstance(collected, dict) or collected.get("host") != SOURCE
+            if (not isinstance(collected, dict) or collected.get("host") != run["source"]
                     or not isinstance(collected.get("artifact"), str)
                     or not collected["artifact"].startswith(run_id + "/diagnostics/")
                     or not _permitted_name(run_id, collected["artifact"])

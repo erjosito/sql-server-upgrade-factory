@@ -248,6 +248,13 @@ function sourceBetween(source, start, end) {
   context.appendRecoveryReadiness(recordedReadiness);
   assert.equal(visit(recordedReadiness).some(node => node.tag === "form"), false,
     "Recorded recovery attestations are immutable, not silently resubmitted");
+  context.currentRun.infrastructureProtection = {evidenceReference: "<img onerror=alert(1)>",
+    capturedAt: "2026-01-01T00:00:00Z", limitations: "OS disk only; not SQL restore proof"};
+  const protection = new Element();
+  context.appendRecoveryReadiness(protection);
+  assert.ok(visit(protection).some(node => node.tag === "dd" && node.textContent === "<img onerror=alert(1)>"),
+    "Operator-provided references must render as text, not markup or executable callbacks");
+  assert.ok(visit(protection).some(node => node.textContent.includes("supplementary only")));
 
   context.currentRun = {targets: [{server: "shared", resourceId: instances[0].id,
     serverResourceId: instances[0].machineResourceId}]};

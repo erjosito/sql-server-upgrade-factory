@@ -106,7 +106,13 @@ class TargetTests(unittest.TestCase):
             azure.execution_target(self.runs[1])
         azure.arm.assert_not_called()
 
-    def test_selected_pipeline_prepares_without_checkpoint_and_requires_bound_recovery(self):
+    @patch.dict(os.environ, {"AZURE_SUBSCRIPTION_ID": "11111111-1111-4111-8111-111111111111",
+                            "FACTORY_STORAGE_ACCOUNT": "exampleevidence", "FACTORY_EXECUTION_ENABLED": "true"}, clear=True)
+    def test_selected_pipeline_without_compute_configuration_or_capabilities_requires_bound_recovery(self):
+        config = Configuration.load()
+        self.assertEqual((config.compute_group, config.owner, config.location, config.source), ("", "", "", ""))
+        for operation in ("owned", "checkpoint", "recover", "compute_action", "power_state", "disk_wait"):
+            self.assertFalse(hasattr(Azure, operation), operation + " must not be a controller capability")
         for action in ("discover", "assess", "plan"):
             result = self.do(action)
             self.assertEqual(result["stages"][action]["status"], "passed")
@@ -140,6 +146,68 @@ class TargetTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError, "manual"):
             self.do("recover", True)
         self.assertEqual(self.store.get(self.runs[0]["id"])["stages"], {})
+
+    def test_operator_protection_is_exact_target_immutable_and_not_sql_restore_acceptance(self):
+        run = self.runs[1]
+        body = {"approved": True, "target": run["targets"][0], "actor": "Test operator",
+                "changeReference": "TEST-22", "capturedAt": "2026-01-01T00:00:00Z",
+                "verifiedAt": "2026-01-01T00:01:00Z", "protectedScope": "OS disk only",
+                "evidenceReference": "private/evidence.json", "evidenceSha256": "a" * 64,
+                "limitations": "Supplementary cold capture, no SQL restore/off-host/failback qualification",
+                "recoveryProcedure": "Customer infrastructure procedure with a separate DBA restore plan"}
+        for changed in ({"target": self.runs[0]["targets"][0]}, {"approved": False},
+                        {"evidenceSha256": "bad"}, {"verifiedAt": "2026-01-01"},
+                        {"capturedAt": "2026-02-01T00:00:00Z"}, {"extra": True}):
+            with self.subTest(changed=changed), self.assertRaises(GateError):
+                self.store.record_protection(run["id"], {**body, **changed})
+        job = self.store.claim(run["id"], "assess")
+        with self.assertRaises(GateError):
+            self.store.record_protection(run["id"], body)
+        self.store.finish(job)
+        saved = self.store.record_protection(run["id"], body)
+        self.assertFalse(recovery_ready(saved))
+        self.assertEqual(saved["infrastructureProtection"]["target"], run["targets"][0])
+        self.assertIn("not independently verified", saved["infrastructureProtection"]["verification"])
+        self.store.save(run)
+        self.assertEqual(self.store.get(run["id"])["infrastructureProtection"], saved["infrastructureProtection"])
+        with self.assertRaises(GateError):
+            self.store.record_protection(run["id"], body)
+        with patch.dict(os.environ, {"FACTORY_PASSWORD": "test-only", "FACTORY_EXECUTION_ENABLED": "false"}):
+            app = create_app(self.store, Mock())
+        self.addCleanup(app.extensions["factory"].pool.shutdown)
+        client = app.test_client()
+        route = f"/api/runs/{self.runs[0]['id']}/infrastructure-protection"
+        request = {**body, "target": self.runs[0]["targets"][0]}
+        auth = ("operator", "test-only")
+        self.assertEqual(client.post(route, json=request).status_code, 401)
+        self.assertEqual(client.post(route, json=request, auth=auth).status_code, 403)
+        client.get("/", auth=auth)
+        with client.session_transaction() as session:
+            headers = {"X-CSRF-Token": session["csrf"]}
+        response = client.post(route, json=request, auth=auth, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["infrastructureProtection"]["target"], request["target"])
+        self.assertNotIn("recoveryReadiness", response.json)
+
+    def test_legacy_prepared_and_partial_runs_keep_evidence_and_never_dispatch(self):
+        legacy = self.store.create()
+        legacy.update(checkpoint={"state": "ready", "snapshot": "/historical"},
+                      stages={"prepare": {"status": "passed"},
+                              "upgrade": {"status": "uncertain", "engineSetup": {"setupExit": 3010}}})
+        self.store.save(legacy)
+        for action in ("discover", "assess", "prepare", "upgrade", "validate", "signoff", "recover"):
+            with self.subTest(action=action), self.assertRaisesRegex(GateError, "Legacy pilot"):
+                self.factory.submit(legacy["id"], action, True)
+        with self.assertRaisesRegex(GateError, "Legacy pilot"):
+            self.factory.execution_audit.continuation_source(legacy)
+        from diagnostics import Diagnostics
+        from connectivity import Connectivity
+        for service in (Diagnostics(self.store, self.lab), Connectivity(self.store, self.lab)):
+            with self.assertRaisesRegex(GateError, "Legacy pilot"):
+                service.capture(legacy["id"])
+        self.assertEqual(self.store.get(legacy["id"]), legacy)
+        self.assertEqual(self.store.jobs(legacy["id"]), [])
+        self.assertEqual(self.lab.calls, [])
 
     def test_exact_live_resource_binding_is_revalidated_without_compute_access(self):
         run = self.runs[1]

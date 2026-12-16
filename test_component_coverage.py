@@ -230,9 +230,10 @@ class ComponentReviewTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = Store(Path(self.temp.name) / "components.db")
-        draft = self.store.create()
+        from test_engine_factory import selected_run
+        draft = selected_run(self.store)
         self.record = ssis(fixture_run())
-        self.record.update(id=draft["id"], created=draft["created"])
+        self.record.update({key: draft[key] for key in ("id", "created", "kind", "source", "targets", "selection")})
         self.record["baseline"]["componentInventory"]["scope"]["runId"] = draft["id"]
         self.store.save(self.record)
         self.service = ComponentCoverage(self.store)

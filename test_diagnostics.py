@@ -19,7 +19,8 @@ class DiagnosticTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.store = Store(Path(self.directory.name) / "factory.db")
-        self.run = self.store.create()
+        from test_engine_factory import selected_run
+        self.run = selected_run(self.store)
         self.azure = SimpleNamespace(credential=object(), guest=Mock())
         self.name = self.run["id"] + "/factory-engine-" + "a" * 20 + ".json.execution.json"
         self.payload = json.dumps({"command": "factory-engine-" + "a" * 20, "instanceView": {
@@ -104,7 +105,8 @@ class DiagnosticTests(unittest.TestCase):
     def test_imported_case_never_reads_cloud(self):
         run = self.store.get(self.run["id"])
         run.update(kind="read-only-assessment-case", source="example-blocked")
-        self.store.save(run)
+        with self.store.connect() as db:
+            db.execute("UPDATE runs SET data=? WHERE id=?", (json.dumps(run), run["id"]))
         self.assertEqual(self.service.get(run["id"])["status"], "not_applicable")
         self.factory.assert_not_called()
 

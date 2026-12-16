@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from app import create_app
 from engine_factory import Azure, Factory, GateError, SOURCE, Store, UncertainExecution
 from execution_audit import report, retain_control, unsettled_jobs, upgrade_resolved
-from test_engine_factory import Lab
+from test_engine_factory import Lab, selected_run
 
 
 class ExecutionAuditTests(unittest.TestCase):
@@ -20,8 +20,7 @@ class ExecutionAuditTests(unittest.TestCase):
         self.azure = Lab()
         self.factory = Factory(self.store, self.azure)
         self.audit = self.factory.execution_audit
-        self.run = self.store.create("16.0.1000.6")
-        self.run["checkpoint"] = {"originalDisk": "/disk/source"}
+        self.run = selected_run(self.store, "16.0.1000.6")
 
     def tearDown(self):
         self.factory.pool.shutdown()
@@ -29,7 +28,7 @@ class ExecutionAuditTests(unittest.TestCase):
 
     def uncertain(self, servicing=False, setup_exit=0):
         if servicing:
-            self.run = self.store.create()
+            self.run = selected_run(self.store)
         job = self.store.claim(self.run["id"], "upgrade")
         with self.audit.observe(self.run["id"], job, "upgrade"):
             retain_control("_control/example.lock", "private-lease-capability")
@@ -50,7 +49,8 @@ class ExecutionAuditTests(unittest.TestCase):
 
     def test_guest_result_is_durable_before_cleanup_failure_and_survives_restart(self):
         azure = Azure()
-        payload = json.dumps({"setupExit": 3010, "restartRequired": True}).encode()
+        payload = json.dumps({"setupExit": 3010, "restartRequired": True,
+                              "target": self.run["targets"][0], "runId": self.run["id"]}).encode()
         digest = hashlib.sha256(payload).hexdigest()
         storage = Mock()
         blob = storage.get_container_client.return_value.get_blob_client.return_value
@@ -60,7 +60,8 @@ class ExecutionAuditTests(unittest.TestCase):
         job = self.store.claim(self.run["id"], "upgrade")
         self.run["stages"]["upgrade"] = {"status": "running"}
         self.store.save(self.run)
-        with patch.object(azure, "owned"), patch.object(azure, "arm", side_effect=[{}, result]), \
+        with patch.object(azure, "execution_target", return_value=(self.run["targets"][0], {"location": "westeurope"})), \
+                patch.object(azure, "arm", side_effect=[{"value": []}, {}, result]), \
                 patch("engine_factory.BlobServiceClient", return_value=storage), \
                 patch("engine_factory.generate_blob_sas", return_value="never-journal-this-sas"), \
                 patch("engine_factory.time.sleep"), \
@@ -112,7 +113,7 @@ class ExecutionAuditTests(unittest.TestCase):
             self.audit.continuation_source(self.store.get(self.run["id"]))
         with self.store.connect() as db:
             db.execute("DELETE FROM jobs")
-        self.run = self.store.create("16.0.1000.6")
+        self.run = selected_run(self.store, "16.0.1000.6")
         self.uncertain()
         with self.store.connect() as db:
             db.execute("DELETE FROM execution_controls WHERE run_id=?", (self.run["id"],))
@@ -169,7 +170,6 @@ class ExecutionAuditTests(unittest.TestCase):
         installers = {"upgrade": {"sequence": 1, "evidence": {"restartRequired": False},
                                  "command": "original", "artifact": "private/setup.json", "sha256": "a" * 64}}
         with patch.object(azure, "_postmortem_guard", return_value="/machine"), \
-                patch.object(azure, "owned", side_effect=self.azure.owned), \
                 patch.object(azure, "arm", return_value={"value": []}), \
                 patch.object(azure, "guest", side_effect=[observed, fresh]) as guest:
             result = azure.verify_continuation(self.run, installers, [])
@@ -179,7 +179,6 @@ class ExecutionAuditTests(unittest.TestCase):
             bad = copy.deepcopy(observed)
             bad["installerProbe"]["count"] = count
             with self.subTest(count=count), patch.object(azure, "_postmortem_guard", return_value="/machine"), \
-                    patch.object(azure, "owned", side_effect=self.azure.owned), \
                     patch.object(azure, "arm", return_value={"value": []}), patch.object(azure, "guest", return_value=bad) as guest:
                 with self.assertRaisesRegex(GateError, "installer absence"):
                     azure.verify_continuation(self.run, installers, [])
@@ -190,7 +189,6 @@ class ExecutionAuditTests(unittest.TestCase):
         for state in ("Running", "TimedOut", "Failed", "Succeeded", None):
             queue = {"value": [{"name": "foreign-command", "properties": {"instanceView": {"executionState": state}}}]}
             with self.subTest(state=state), patch.object(azure, "_postmortem_guard", return_value="/machine"), \
-                    patch.object(azure, "owned", side_effect=self.azure.owned), \
                     patch.object(azure, "arm", return_value=queue), \
                     patch.object(azure, "remove_guest_command") as remove, patch.object(azure, "guest") as guest:
                 with self.assertRaises(GateError):
@@ -198,13 +196,11 @@ class ExecutionAuditTests(unittest.TestCase):
                 remove.assert_not_called()
                 guest.assert_not_called()
 
-    def test_changed_pilot_disk_and_unproven_reboot_cannot_continue(self):
+    def test_legacy_pilot_and_unproven_reboot_cannot_continue(self):
         azure = Azure()
-        with patch.object(azure, "owned", return_value=(
-                {"properties": {"storageProfile": {"osDisk": {"managedDisk": {"id": "/disk/other"}}}}}, {})), \
-                patch.object(azure, "_postmortem_guard") as guard:
-            with self.assertRaisesRegex(GateError, "OS disk changed"):
-                azure.verify_continuation(self.run, {}, [])
+        with patch.object(azure, "_postmortem_guard") as guard:
+            with self.assertRaisesRegex(GateError, "Legacy pilot"):
+                azure.verify_continuation({**self.run, "kind": "instance-upgrade-v1"}, {}, [])
             guard.assert_not_called()
         self.run["reboots"] = {"engine-setup": {"request": {
             "restartRequested": True, "beforeBootTime": "2020-01-01T00:00:00Z", "requestedAt": "2020-01-01T01:00:00Z"}}}
@@ -212,8 +208,7 @@ class ExecutionAuditTests(unittest.TestCase):
                     "bootTime": "2020-01-01T00:00:00Z",
                     "sql": {"status": "observed", "version": self.run["targetBuild"], "edition": "Developer Edition"},
                     "services": [{"name": "MSSQLSERVER", "status": "Running"}, {"name": "SQLSERVERAGENT", "status": "Running"}]}
-        with patch.object(azure, "owned", side_effect=self.azure.owned), \
-                patch.object(azure, "_postmortem_guard", return_value="/machine"), \
+        with patch.object(azure, "_postmortem_guard", return_value="/machine"), \
                 patch.object(azure, "arm", return_value={"value": []}), patch.object(azure, "guest", return_value=observed) as guest:
             with self.assertRaisesRegex(GateError, "required installer restart"):
                 azure.verify_continuation(self.run, {"upgrade": {"sequence": 1, "evidence": {"restartRequired": True}}}, [])

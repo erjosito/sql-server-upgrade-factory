@@ -34,6 +34,8 @@ class ConfigurationTests(unittest.TestCase):
     def test_missing_and_injection_values_are_rejected(self):
         for key in self.settings:
             for value in ("", "value';throw 'injected", "value/../other", "value\n"):
+                if value == "" and key in ("FACTORY_COMPUTE_RESOURCE_GROUP", "FACTORY_OWNER_ID", "FACTORY_LOCATION"):
+                    continue
                 with self.subTest(key=key, value=value), self.assertRaises(ConfigurationError):
                     Configuration.load({**self.settings, key: value}, require_executor=True)
         for key in ("AZURE_SUBSCRIPTION_ID", "FACTORY_OWNER_ID"):
@@ -95,10 +97,10 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_disposable_lab_gate_blocks_guest_and_bootstrap_before_arm(self):
         with patch.dict(os.environ, {**self.settings, "FACTORY_LAB_ENABLED": "false"}):
-            for azure, action in ((Azure(), lambda client: client.owned()),
+            for azure, action in ((Azure(), lambda client: client._guest("assess", {"id": "a" * 32, "kind": "instance-upgrade-v1"}, {})),
                                   (BaseAzure(), lambda client: client.execute("example-source", "assess"))):
                 azure.arm = Mock()
-                with self.assertRaisesRegex(GateError, "opt-in"):
+                with self.assertRaises(GateError):
                     action(azure)
                 azure.arm.assert_not_called()
 
@@ -134,10 +136,15 @@ class DeploymentTests(unittest.TestCase):
     def test_deployment_settings_reject_unknown_keys_and_force_safe_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
-            path.write_text(json.dumps(self.settings), encoding="utf-8")
+            allowed = {key: value for key, value in self.settings.items() if key in deploy.SETTING_NAMES}
+            path.write_text(json.dumps(allowed), encoding="utf-8")
             settings = customer_settings(path)
             for name in ("FACTORY_EXECUTION_ENABLED", "FACTORY_LAB_ENABLED", "FACTORY_EXAMPLES_ENABLED"):
                 self.assertEqual(settings[name], "false")
+            for name in ("FACTORY_COMPUTE_RESOURCE_GROUP", "FACTORY_OWNER_ID", "FACTORY_LOCATION"):
+                path.write_text(json.dumps({**allowed, name: self.settings[name]}), encoding="utf-8")
+                with self.assertRaises(ConfigurationError):
+                    customer_settings(path)
             path.write_text(json.dumps({**self.settings, "FACTORY_EXECUTION_ENABLED": "true"}), encoding="utf-8")
             with self.assertRaises(ConfigurationError):
                 customer_settings(path)
@@ -173,6 +180,7 @@ class DeploymentTests(unittest.TestCase):
             package(archive)
             with zipfile.ZipFile(archive) as zipped:
                 names = zipped.namelist()
+                self.assertFalse(any(name.startswith("operator_tools/") for name in names))
                 self.assertIn("discovery.py", names)
                 self.assertIn("planning.py", names)
                 self.assertIn("component_coverage.py", names)
