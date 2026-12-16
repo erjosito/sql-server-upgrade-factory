@@ -1,5 +1,9 @@
 # dbatools discovery through Azure Machine Configuration
 
+This operator/build guide is served separately from the registered SQL expert
+corpus, so deploying inventory support does not change an existing agent's
+reviewed knowledge or require an unrelated Foundry version update.
+
 ## Delivery and qualification boundary
 
 This is **custom Audit source**, not a built-in Machine Inventory feature and

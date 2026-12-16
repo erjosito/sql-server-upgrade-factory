@@ -10,6 +10,7 @@ from app import create_app
 from arc_features import ArcFeatures
 from azure_reads import ARM
 from engine_factory import Factory, Store
+from factory import knowledge_pack
 from test_monitoring import ENGINE, MACHINE, RULE, WORKSPACE, response
 
 PLAN = "/subscriptions/" + ENGINE.split("/")[2] + "/providers/Microsoft.Security/pricings/SqlServerVirtualMachines"
@@ -171,6 +172,12 @@ class ArcFeaturesTests(unittest.TestCase):
             result = client.get("/api/discovery", auth=("operator", "test-only"))
             self.assertEqual(result.status_code, 200)
             self.assertEqual(self.rows(result.json)["bpa"]["state"], "enabled")
+            self.assertEqual(client.get("/help/machine-configuration-dbatools").status_code, 401)
+            guide = client.get("/help/machine-configuration-dbatools", auth=("operator", "test-only"))
+            self.assertEqual(guide.status_code, 200)
+            self.assertEqual(guide.mimetype, "text/plain")
+            self.assertIn(b"not a qualified/deployable package", guide.data)
+            self.assertNotIn("machine-configuration-dbatools", knowledge_pack()["contents"])
             self.assertEqual(store.list(), [])
             self.azure.guest.assert_not_called()
             self.azure.execution_lock.assert_not_called()

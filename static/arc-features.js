@@ -23,7 +23,7 @@
       summary.append(node("summary", `dbatools host audit: ${[...counts].map(([state, count]) => `${count} ${state}`).join(", ")}`));
       summary.append(node("p", "Azure-held custom Audit observations, not execution readiness. Expand Arc feature configuration for assignment/report provenance and enablement prerequisites."));
       const enablement = node("a", "Audit scope, prerequisites, licensing and approval-gated enablement");
-      enablement.href = "/knowledge/machine-configuration-dbatools";
+      enablement.href = "/help/machine-configuration-dbatools";
       summary.append(enablement);
       for (const [identity, audit] of audits) {
         summary.append(node("p", `${identity}: ${audit.state}; versions ${(audit.facts?.versions || []).join(", ") || "not reported"}; evaluated ${audit.facts?.evaluatedAt || "unknown"}`));

@@ -154,6 +154,7 @@ class DeploymentTests(unittest.TestCase):
             root = Path(directory)
             for relative in (*RUNTIME_FILES, *EXAMPLE_FILES,
                              *(str(Path("scripts") / name) for name in GUEST_FILES),
+                             str(Path("docs") / "machine-configuration-dbatools.md"),
                              str(Path("agents") / "sql-upgrade-expert.md"),
                              str(Path("data") / "assessment-cases" / "synthetic-blocked-assessment.json")):
                 path = root / relative
@@ -190,6 +191,8 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn("azure_reads.py", names)
                 self.assertIn("arc_features.py", names)
                 self.assertIn("machine_configuration.py", names)
+                self.assertIn("docs/machine-configuration-dbatools.md", names)
+                self.assertNotIn("knowledge/machine-configuration-dbatools.md", names)
                 self.assertIn("static/arc-features.js", names)
                 self.assertIn("static/monitoring.js", names)
                 self.assertIn("static/favicon.svg", names)

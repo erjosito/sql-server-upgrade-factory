@@ -130,6 +130,11 @@ def create_app(store=None, azure=None):
     def discovery():
         return jsonify(ArcFeatures(factory.azure).inventory(factory.azure.discover()))
 
+    @app.get("/help/machine-configuration-dbatools")
+    def machine_configuration_help():
+        path = Path(__file__).parent / "docs" / "machine-configuration-dbatools.md"
+        return Response(path.read_text(encoding="utf-8"), content_type="text/plain; charset=utf-8")
+
     @app.get("/api/config")
     def configuration():
         return jsonify(executionEnabled=execution_enabled, source=SOURCE, stages=STAGES, targetBuild=TARGET_BUILD,

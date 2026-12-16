@@ -14,7 +14,7 @@ LIMITS = (
     "Machine Configuration uses a package-isolated PowerShell context, not the executor account/runtime. "
     "Presence/approved-version metadata is not importability, SQL access or execution approval. "
     "Policy exemptions and feature enablement cannot be inferred from a missing guest assignment. "
-    "Enablement requires separate scoped approval; see knowledge/machine-configuration-dbatools.md."
+    "Enablement requires separate scoped approval; see docs/machine-configuration-dbatools.md."
 )
 
 

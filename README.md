@@ -601,7 +601,7 @@ When the named custom dbatools Audit assignment already exists, Discover can
 read its latest Machine Configuration report and show bounded module-version
 metadata, assessment time, scope and provenance. Missing, stale or unreadable
 reports never establish module absence or execution readiness. The
-[custom audit guide](knowledge/machine-configuration-dbatools.md) includes source
+[custom audit guide](docs/machine-configuration-dbatools.md) includes source
 and build/onboarding procedures, not a qualified deployment-ready package:
 supported build/signing and a separately approved live Arc round-trip remain
 outstanding. Discovery installs nothing and assigns no policy.

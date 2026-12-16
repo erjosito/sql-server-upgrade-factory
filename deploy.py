@@ -48,6 +48,7 @@ def package(destination, root=ROOT, require_expert=False):
     root = root.resolve()
     files = [root / name for name in RUNTIME_FILES]
     files += [root / "scripts" / name for name in GUEST_FILES]
+    files.append(root / "docs" / "machine-configuration-dbatools.md")
     files += [root / name for name in EXAMPLE_FILES]
     for folder, suffix in (("templates", ".html"), ("static", ".js"), ("static", ".css"), ("static", ".svg"),
                            ("knowledge", ".md")):
