@@ -219,6 +219,8 @@ class TargetTests(unittest.TestCase):
         machine = {"id": target["serverResourceId"], "location": "westus2", "properties": {"status": "Connected"}}
         azure.arm = Mock(side_effect=[engine, machine])
         self.assertEqual(azure.execution_target(run), (target, machine))
+        azure.arm.assert_any_call(
+            "GET", "https://management.azure.com" + target["resourceId"] + "?api-version=2024-01-01")
         for call in azure.arm.call_args_list:
             self.assertTrue(call.args[1].startswith("https://management.azure.com/subscriptions/33333333-"))
             self.assertNotIn("Microsoft.Compute", call.args[1])

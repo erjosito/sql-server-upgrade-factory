@@ -15,9 +15,9 @@ RUNTIME_FILES = (
     "app.py", "configuration.py", "discovery.py", "planning.py", "targets.py", "upgrade_profiles.py", "execution_audit.py", "query_comparison.py", "factory.py", "engine_factory.py",
     "assessment_cases.py", "assessment_intake.py", "bpa.py", "connectivity.py",
     "diagnostics.py", "component_coverage.py", "regression.py", "application_validation.py", "knowledge_base.py", "monitoring.py",
-    "azure_reads.py", "arc_features.py", "machine_configuration.py", "requirements.txt", "startup.sh", "LICENSE",
+    "azure_reads.py", "arc_features.py", "machine_configuration.py", "dbatools_assessment.py", "requirements.txt", "startup.sh", "LICENSE",
 )
-GUEST_FILES = ("instance-stage.ps1", "postmortem.ps1", "telemetry-evidence.ps1", "component-evidence.ps1")
+GUEST_FILES = ("instance-stage.ps1", "postmortem.ps1", "telemetry-evidence.ps1", "component-evidence.ps1", "dbatools-assessment.ps1", "dbatools-install.ps1")
 EXAMPLE_FILES = tuple(Path("examples") / "orders" / name for name in ("app.py", "README.md", "requirements.txt"))
 SETTING_NAMES = {
     "AZURE_SUBSCRIPTION_ID", "FACTORY_ARC_RESOURCE_GROUP", "FACTORY_SOURCE_HOST",

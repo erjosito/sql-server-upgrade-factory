@@ -37,6 +37,67 @@ assignments/reports; it does not enable features, install software, write tags,
 assign policy, grant permissions, run SQL or introduce a second fleet inventory.
 The native executor remains independent of dbatools.
 
+## Optional explicit installation and Assess use
+
+Machine Configuration's metadata audit is separate from executing dbatools.
+The app also supports an explicitly approved installation and a separately
+approved optional read-only Assess check on an inventory-selected Windows x64
+default-instance SQL host. Neither discovery nor installation runs SQL.
+Ordinary native assessment, Setup, restart and validation remain independent
+of dbatools; this optional check cannot pass an upgrade gate.
+
+The fixed installation pins dbatools **2.5.5** and dbatools.library
+**2025.8.5** alongside existing versions under
+`C:\Program Files\WindowsPowerShell\Modules`. It does not update the PowerShell
+repository, trust policy, execution policy, SQL permissions, firewall or Azure
+Compute guest agent. Signed entry points and exact package digests are checked
+before installation; differing existing same-version directories fail closed
+rather than being overwritten. A separate Windows PowerShell process proves
+the exact pinned imports without connecting to SQL.
+
+The installer fetches the two fixed releases from the official Microsoft
+PowerShell package feed. Its embedded SHA256 digests were independently checked
+against the Gallery SHA512 metadata; both entry-point signatures verified with
+the dbatools publisher during preparation. The library package is approximately
+242 MB compressed and 765 MB expanded. Allow at least 4 GiB free system-disk
+space and outbound HTTPS to the fixed feed and certificate-validation services.
+An offline import/installation path is not implemented. Both packages declare
+MIT licensing; Azure Arc transport, storage and optional Machine Configuration
+billing remain subject to their own terms.
+
+The optional consumer uses the exact pinned modules under Windows PowerShell
+5.1 Desktop/x64 as LocalSystem and a fixed `Invoke-DbaQuery -EnableException`
+identity query against the local default Engine using integrated authentication.
+The selected target is checked against Arc HIMDS and live Engine identity.
+Existing LocalSystem SQL access is required; the app never grants it. Missing
+modules, invalid signatures, unsupported runtime or denied SQL access are
+visible failures, not permission to change configuration or fall back silently.
+The confirmation explicitly identifies the local named-pipe connection's
+connection-only encryption/certificate-trust settings; no global TLS or
+certificate-trust policy is changed.
+The command, actual module versions, target/context and query results are
+retained as private run evidence.
+
+Both actions use the selected run's job claim, exact-machine lease, durable
+dispatch journal and fingerprinted private evidence transport. An unsettled
+job/lease is not cleared to make installation succeed; uncertain dispatch is
+never replayed automatically. Installation does not assign the separately
+billed Machine Configuration audit to additional hosts. Runtime evidence and
+Azure-held periodic inventory therefore remain distinct, timestamped
+observations; a host without an audit assignment can have successful runtime
+evidence while Discover correctly still says not-assigned.
+
+The [dbatools installation guidance](https://dbatools.io/install/) generally
+recommends a management workstation/server. Installation on these Arc-managed
+SQL lab hosts is an explicit choice for this local-execution demo, not a
+requirement or general recommendation to install on every SQL server.
+
+Runtime integration has offline regression coverage, but its first live
+installation attempt stopped at a rejected Azure preflight read. Successful
+live installation/import and SQL use remain unqualified pending scoped Arc
+execution permission and retained-control review. The genuine Machine
+Configuration metadata-audit results below do not establish runtime execution.
+
 ## Source contract and assessed scope
 
 `scripts\machine-configuration\SqlUpgradeAudit` exports class-based DSC resource

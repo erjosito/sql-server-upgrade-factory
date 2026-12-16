@@ -33,6 +33,7 @@ from monitoring import register_monitoring
 from arc_features import ArcFeatures
 from upgrade_profiles import target_catalog, target_profile
 from execution_audit import upgrade_resolved
+from dbatools_assessment import register_dbatools
 
 
 def create_app(store=None, azure=None):
@@ -61,6 +62,7 @@ def create_app(store=None, azure=None):
         seed_assessment_case(store, allow_uncertain=not execution_enabled)
     factory = Factory(store, azure or Azure())
     app.extensions["factory"] = factory
+    register_dbatools(app, factory)
     register_bpa(app, store, factory.azure)
     register_upgrade_assessment(app, store)
     register_connectivity(app, store, factory.azure)
@@ -244,6 +246,7 @@ def create_app(store=None, azure=None):
                         "applicationTestDesign": factory.application_tests.get(run_id),
                         "componentCoverage": components,
                         "executionAudit": factory.execution_audit.view(recorded),
+                        "dbatoolsAssessment": app.extensions["dbatools_assessment"].get(run_id),
                         "upgradeContinuationResolved": upgrade_resolved(recorded),
                         "componentValidationResolved": validation_resolved(recorded, components)})
 
@@ -393,6 +396,8 @@ def create_app(store=None, azure=None):
             "databaseRegression": app.extensions["regression"].get(run_id),
             "applicationTestDesign": factory.application_tests.get(run_id),
             "assessmentIntake": app.extensions["upgrade_assessment"].read(run_id),
+            "dbatoolsAssessment": app.extensions["dbatools_assessment"].get(run_id),
+            "dbatoolsInstallation": app.extensions["dbatools_assessment"].get(run_id, "dbatools-install"),
             "evidenceExport": {"schemaVersion": 1, "exportedAt": now(),
                 "scope": "Run, complete controller jobs and execution journal, interventions and current evidence sidecar views",
                 "limitations": ["Not a controller-state backup or a complete sidecar database export",

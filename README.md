@@ -90,6 +90,7 @@ for the repository-wide guidance that applies to all coding sessions.
 | Planning | Select an implemented target release/build when creating runs or rollout waves; read-only references identify unimplemented paths. Waves do not execute upgrades; selected native runs use separately approved stages. |
 | Expert | Optional customer-registered Foundry prompt agent with reviewed Markdown grounding and strict corpus/version/citation guards. No registration is shipped. |
 | Native executor | Inventory-selected Arc machines: Windows, standalone default instance `MSSQLSERVER`, SQL Server 2019 Developer to selected SQL Server 2022 Developer RTM (`16.0.1000.6`) or CU28 (`16.0.4325.4`). Every target executes independently with explicit approval. Legacy pilot runs are historical only. |
+| [Optional dbatools](docs/dbatools-assessment.md) | Separate approved, pinned installation and an Assess-stage read-only SQL identity check through Arc. No discovery-time installation or SQL, no replacement of the native executor, and no implication of additional upgrade support. |
 
 Choose the release/build in **New upgrade run** before assessment. RTM runs only
 the major-version installer (plus any required restart); CU28 also stages and

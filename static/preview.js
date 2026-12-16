@@ -1954,6 +1954,9 @@ function renderRun() {
       } else evidence.append(element("p", stage.error, "inventory-error"));
     }
     if (window.FactoryRunOperations) window.FactoryRunOperations.renderStageSummary(evidence, currentRun, selectedStage);
+    if (selectedStage === "assess" && window.FactoryRunOperations)
+      window.FactoryRunOperations.renderDbatools(evidence, currentRun,
+        {api, executionEnabled: enabled, onSaved: async id => { if (currentRun?.id === id) await refreshRun(); }});
     if (selectedStage !== "discover") {
       const checks = stage?.checks?.filter(check => check.id !== "cold-checkpoint") || [];
       if (checks.length > 8) {

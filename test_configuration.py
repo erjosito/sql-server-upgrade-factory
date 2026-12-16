@@ -243,6 +243,10 @@ class DeploymentTests(unittest.TestCase):
                 content = path.read_text(encoding="utf-8")
                 # Microsoft media download identifiers are publisher URLs, not deployment identities.
                 content = re.sub(r"https://download\.microsoft\.com/[^\s'\"]+", "", content)
+                # The fixed public package feed identifies a publisher, not customer infrastructure.
+                content = re.sub(
+                    r"https://ms-feed-25\.pkgs\.visualstudio\.com/[a-f0-9-]+/"
+                    r"_packaging/[a-f0-9-]+/nuget/v3/flat2/", "", content)
                 self.assertIsNone(re.search(uuid_pattern, content, re.IGNORECASE))
                 self.assertIsNone(re.search(endpoint_pattern, content, re.IGNORECASE))
 

@@ -183,7 +183,7 @@ class Azure(BaseAzure):
         target = assignment(run)
         self.target_inventory(run)
         target_profile(run.get("targetBuild"))
-        engine = self.arm("GET", "https://management.azure.com" + target["resourceId"] + "?api-version=2023-03-15-preview")
+        engine = self.arm("GET", "https://management.azure.com" + target["resourceId"] + "?api-version=2024-01-01")
         properties = engine.get("properties", {})
         if (str(engine.get("id", "")).casefold() != target["resourceId"].casefold()
                 or str(properties.get("containerResourceId", "")).casefold() != target["serverResourceId"].casefold()
@@ -325,7 +325,7 @@ class Azure(BaseAzure):
 
     def _guest(self, operation, run, execution):
         operations = {"assess", "baseline", "media", "resume-services", "upgrade", "service",
-                      "validate", "request-reboot", "boot-state", "caller-snapshot", "postmortem"}
+                      "validate", "request-reboot", "boot-state", "caller-snapshot", "postmortem", "dbatools-assessment", "dbatools-install"}
         if operation not in operations or not re.fullmatch(r"[a-f0-9]{32}", run["id"]):
             raise GateError("Invalid fixed guest operation.")
         if run.get("kind") == TARGET_KIND:
@@ -358,8 +358,10 @@ class Azure(BaseAzure):
             permission=BlobSasPermissions(write=True, create=True), start=start, expiry=end, protocol="https")
         uri = f"https://{account}.blob.core.windows.net/factory-evidence/{blob_name}?{sas}"
         script = (Path(__file__).parent / "scripts" /
-                  ("postmortem.ps1" if operation == "postmortem" else "instance-stage.ps1")).read_text(encoding="utf-8")
-        if operation != "postmortem":
+                  ("dbatools-install.ps1" if operation == "dbatools-install" else
+                   "dbatools-assessment.ps1" if operation == "dbatools-assessment" else
+                   "postmortem.ps1" if operation == "postmortem" else "instance-stage.ps1")).read_text(encoding="utf-8")
+        if operation not in ("postmortem", "dbatools-assessment", "dbatools-install"):
             telemetry = (Path(__file__).parent / "scripts" / "telemetry-evidence.ps1").read_text(encoding="utf-8")
             script = script.replace("# __TELEMETRY_EVIDENCE__", telemetry)
             components = (Path(__file__).parent / "scripts" / "component-evidence.ps1").read_text(encoding="utf-8")
@@ -368,7 +370,7 @@ class Azure(BaseAzure):
         script = render_guest(script, run["id"], operation, target=target, target_build=run["targetBuild"])
         script = inline_guest_script(script)
         path = arc_path + f"/runCommands/{command}?api-version=2024-11-10-preview"
-        timeout = (120 if operation == "postmortem" else 2700 if operation in ("upgrade", "service") else 1800 if operation == "media"
+        timeout = (900 if operation == "dbatools-install" else 300 if operation == "dbatools-assessment" else 120 if operation == "postmortem" else 2700 if operation in ("upgrade", "service") else 1800 if operation == "media"
                    else 180 if operation in ("request-reboot", "boot-state", "caller-snapshot") else 1200)
         try:
             report("dispatching", operation, command=command, machine=arc_path)
@@ -409,7 +411,10 @@ class Azure(BaseAzure):
             if not match:
                 raise GateError(f"Missing guest evidence for {command}.")
             digest = json.loads(match.group(1))["artifactSha256"]
-            payload = container.get_blob_client(blob_name).download_blob().readall()
+            payload = container.get_blob_client(blob_name).download_blob(
+                **({"offset": 0, "length": 65537} if operation in ("dbatools-assessment", "dbatools-install") else {})).readall()
+            if operation in ("dbatools-assessment", "dbatools-install") and len(payload) > 65536:
+                raise GateError("dbatools evidence exceeds its fixed size bound.")
             if hashlib.sha256(payload).hexdigest() != digest:
                 raise GateError("The guest evidence digest does not match the stored artifact.")
             evidence = json.loads(payload)

@@ -21,6 +21,43 @@
   function phaseLabel(event) {
     return `${names[event.operation] || event.operation || event.stage}: ${phases[event.phase] || event.phase}`;
   }
+  function renderDbatools(container, run, options) {
+    if (!run) return;
+    const view = run.dbatoolsAssessment;
+    const section = node("section", "", "scope-details");
+    section.append(node("h3", "Optional read-only dbatools assessment"),
+      node("p", view?.notice || "Saved evidence only. This check is not native Assess readiness or upgrade support.", "inventory-caption"));
+    section.append(node("p", `Observation: ${view?.status || "not_collected"}`, "inventory-caption"));
+    if (view?.unavailableReason) section.append(node("p", view.unavailableReason, "inventory-caption"));
+    for (const record of view?.observations || []) {
+      section.append(node("p", `${record.status} / ${record.finishedAt || record.startedAt}`, "inventory-caption"));
+      if (record.error) section.append(node("p", record.error, "inventory-error"));
+      if (record.evidence) {
+        const details = node("details");
+        details.append(node("summary", "Actual SQL identity, runtime, module fingerprints and retained artifact"),
+          node("pre", JSON.stringify(record.evidence, null, 2)));
+        section.append(details);
+      }
+    }
+    const button = node("button", "Run optional read-only dbatools identity query", "knowledge-button");
+    button.type = "button";
+    button.disabled = !options.executionEnabled || view?.captureAllowed !== true;
+    const status = node("p", "", "inventory-caption");
+    status.setAttribute("role", "status");
+    button.addEventListener("click", async () => {
+      if (!window.confirm("Run the fixed read-only SQL identity query using the separately installed pinned dbatools modules? No installation or SQL changes; LocalSystem integrated authentication and local named-pipe connection-only encryption/certificate trust.")) return;
+      button.disabled = true;
+      status.textContent = "Collecting the one-shot supplemental observation. Do not retry if interrupted.";
+      try {
+        await options.api(`/api/runs/${encodeURIComponent(run.id)}/dbatools-assessment`, {approved: true});
+      } catch (error) {
+        status.textContent = error.message;
+      }
+      await options.onSaved(run.id);
+    });
+    section.append(button, status);
+    container.append(section);
+  }
   function renderStageSummary(container, run, stage) {
     if (stage === "upgrade" && run.stages?.upgrade) {
       const upgrade = run.stages.upgrade;
@@ -191,5 +228,5 @@
     }
     container.append(details);
   }
-  window.FactoryRunOperations = {render, phaseLabel, renderStageSummary};
+  window.FactoryRunOperations = {render, phaseLabel, renderStageSummary, renderDbatools};
 })();

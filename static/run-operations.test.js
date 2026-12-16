@@ -32,6 +32,24 @@ const between = (start, end) => source.slice(source.indexOf(start), source.index
         recorded_at: "2020-01-01T00:00:00Z"}], totalEvents: 1, continuationAllowed: false}};
   const options = {executionEnabled: true, api: async (route, body) => calls.push({route, body}),
     onSaved: async id => saved.push(id)};
+  const supplemental = new Element();
+  const optionalRun = {id: run.id, dbatoolsAssessment: {captureAllowed: true, status: "not_collected", observations: []}};
+  operations.renderDbatools(supplemental, optionalRun, options);
+  assert.equal(calls.length, 0, "Opening optional Assess must never dispatch");
+  assert.match(supplemental.textContent, /Optional read-only dbatools/);
+  const optionalButton = all(supplemental).find(node => node.tag === "button");
+  await optionalButton.listeners.click();
+  assert.equal(calls[0].route, `/api/runs/${run.id}/dbatools-assessment`);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].body)), {approved: true});
+  assert.equal(optionalButton.disabled, true);
+  calls.length = 0; saved.length = 0;
+  optionalRun.dbatoolsAssessment = {captureAllowed: false, status: "uncertain", unavailableReason: "Retained lease",
+    observations: [{status: "identity_failed", evidence: {serverName: "<img onerror=unsafe>"}}]};
+  operations.renderDbatools(supplemental, optionalRun, options);
+  assert.equal(all(supplemental).find(node => node.tag === "button").disabled, true);
+  assert.match(supplemental.textContent, /Retained lease/);
+  assert.match(supplemental.textContent, /<img onerror=unsafe>/);
+  assert.equal(all(supplemental).some(node => node.tag === "img"), false);
   operations.render(root, run, options);
   assert.equal(calls.length, 0, "Opening saved history must not submit any request");
   assert.match(root.textContent, /Waiting for Arc command cleanup/);

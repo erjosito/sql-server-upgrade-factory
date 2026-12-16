@@ -241,6 +241,14 @@ class Store:
             run = self._locked_run(db, run_id)
             if run.get("archived") or run.get("closeout") or "previewSnapshot" in run:
                 raise GateError("Archived, closed-out runs and imported preview snapshots cannot execute actions.")
+            if action in ("dbatools-assessment", "dbatools-install"):
+                from targets import assignment
+                assignment(run)
+                if (run.get("readOnly") or run.get("recovery") or
+                        any(record.get("status") in ("running", "uncertain")
+                            for record in run.get("stages", {}).values()) or
+                        db.execute("SELECT 1 FROM jobs WHERE run_id=? AND action=?", (run_id, action)).fetchone()):
+                    raise GateError("Historical, uncertain or previously requested dbatools work cannot execute or retry.")
             from execution_audit import unsettled_jobs
             if any(self._job_blocks(run, row["status"], json.loads(row["run_data"]) if row["run_data"] else None)
                    for row in unsettled_jobs(db)):
